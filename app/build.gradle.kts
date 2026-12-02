@@ -55,6 +55,35 @@ android {
         warningsAsErrors = false
         disable += listOf("GradleDependency", "AndroidGradlePluginVersion")
     }
+
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/klaviaAssets"))
+}
+
+val generatedDictsRoot = layout.buildDirectory.dir("generated/klaviaAssets")
+val compileDictionaries by tasks.registering(JavaExec::class) {
+    group = "klavia"
+    description = "Compiles Apache-2.0 RU/EN plain-text corpora into binary .kdict assets."
+    val compilerProject = project(":dict-compiler")
+    dependsOn(compilerProject.tasks.named("classes"))
+    classpath = compilerProject.files(
+        compilerProject.layout.buildDirectory.dir("classes/kotlin/main"),
+        compilerProject.configurations.named("runtimeClasspath"),
+    )
+    mainClass.set("dev.klavia.dictcompiler.MainKt")
+    val corporaDir = rootProject.file("dict-compiler/corpora")
+    inputs.dir(corporaDir)
+    outputs.dir(generatedDictsRoot)
+    args(
+        "--corpora-dir", corporaDir.absolutePath,
+        "--out-dir", generatedDictsRoot.get().dir("dicts").asFile.absolutePath,
+    )
+}
+
+tasks.matching {
+    (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
+        (it.name.startsWith("generate") && it.name.endsWith("Assets"))
+}.configureEach {
+    dependsOn(compileDictionaries)
 }
 
 dependencies {
