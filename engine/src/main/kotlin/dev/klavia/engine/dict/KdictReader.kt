@@ -79,8 +79,13 @@ class StaticDictionary(
                 sb.append(w, 0, skip)
                 sb.append(w, skip + 1, len)
                 val del = sb.toString()
-                val list = buckets.getOrPut(del) { ArrayList(2) }
-                if (list.size < 10 && (list.isEmpty() || list.last() != id)) {
+                val list = buckets.getOrPut(del) { ArrayList(4) }
+                val cap = when {
+                    del.length <= 2 -> 40
+                    del.length == 3 -> 24
+                    else -> 12
+                }
+                if (list.size < cap && (list.isEmpty() || list.last() != id)) {
                     list.add(id)
                 }
             }

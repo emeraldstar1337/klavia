@@ -1,6 +1,8 @@
 package dev.klavia.ime.ime
 
 import androidx.compose.runtime.Immutable
+import dev.klavia.core.calc.CalculatorEvaluator
+import dev.klavia.core.calc.InlineMathMatch
 import dev.klavia.core.layout.KeyboardLayoutBuilder
 import dev.klavia.core.model.ActivePanel
 import dev.klavia.core.model.AutoCapMode
@@ -47,6 +49,7 @@ data class KeyboardUiState(
     val composingWord: String = "",
     val suggestions: List<SuggestionCandidate> = emptyList(),
     val shouldAutoCorrect: Boolean = false,
+    val inlineMath: InlineMathMatch? = null,
     val layout: KeyboardLayout = KeyboardLayoutBuilder.build(
         language = KeyboardLanguage.RU,
         layer = KeyboardLayer.LETTERS,
@@ -166,6 +169,7 @@ class KlaviaInputController(
                 composingWord = "",
                 suggestions = emptyList(),
                 shouldAutoCorrect = false,
+                inlineMath = null,
                 layout = rebuildLayout(targetLang, resolved.initialLayer, initialShift, resolved.imeAction, resolved.fieldContext),
             )
         }
@@ -173,6 +177,7 @@ class KlaviaInputController(
         if (resolved.policy.allowSuggestions && settings.showSuggestions && settings.nextWordPrediction) {
             refreshSuggestions(composing = "")
         }
+        refreshInlineMath()
     }
 
     fun onFinishInput() {
@@ -190,6 +195,7 @@ class KlaviaInputController(
                 composingWord = "",
                 suggestions = emptyList(),
                 shouldAutoCorrect = false,
+                inlineMath = null,
                 activePanel = ActivePanel.KEYBOARD,
                 showMasterMenu = false,
             )
@@ -235,6 +241,33 @@ class KlaviaInputController(
         lastAutoCorrection = null
         lastGlidedWord = null
         bridge?.commitText(text, 1)
+        refreshInlineMath()
+    }
+
+    /**
+     * Applies the detected inline math suggestion (e.g. `50*50` -> `2500` or `50*50 = 2500`).
+     */
+    fun onInlineMathTap(replaceExpression: Boolean) {
+        val match = _uiState.value.inlineMath ?: return
+        val ic = bridge ?: return
+        commitComposingVerbatim()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+
+        if (match.endsWithEquals) {
+            ic.commitText(match.result, 1)
+        } else if (replaceExpression) {
+            val before = ic.getTextBeforeCursor(match.expression.length)
+            if (before == match.expression) {
+                ic.deleteSurroundingText(match.expression.length, 0)
+                ic.commitText(match.result, 1)
+            } else {
+                ic.commitText(" = ${match.result}", 1)
+            }
+        } else {
+            ic.commitText(" = ${match.result}", 1)
+        }
+        _uiState.update { it.copy(inlineMath = null) }
     }
 
     fun onKeyTap(action: KeyAction, nowMs: Long = System.currentTimeMillis()) {
@@ -372,6 +405,7 @@ class KlaviaInputController(
                 shouldAutoCorrect = false,
             )
         }
+        refreshInlineMath()
     }
 
     private fun handleCharacterTap(text: String) {
@@ -423,6 +457,7 @@ class KlaviaInputController(
                 )
             }
         }
+        refreshInlineMath()
     }
 
     private fun handleSpaceTap(nowMs: Long) {
@@ -493,6 +528,7 @@ class KlaviaInputController(
         } else {
             _uiState.update { it.copy(suggestions = emptyList()) }
         }
+        refreshInlineMath()
     }
 
     private fun handleBackspaceTap() {
@@ -541,6 +577,7 @@ class KlaviaInputController(
             if (state.policy.allowSuggestions && settings.showSuggestions) {
                 refreshSuggestions(trimmed)
             }
+            refreshInlineMath()
             return
         }
 
@@ -564,6 +601,7 @@ class KlaviaInputController(
                 layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
             )
         }
+        refreshInlineMath()
     }
 
     private fun handleShiftTap(nowMs: Long) {
@@ -626,7 +664,7 @@ class KlaviaInputController(
         lastAutoCorrection = null
         lastGlidedWord = null
         bridge?.performEditorAction(actionType)
-        _uiState.update { it.copy(composingWord = "", suggestions = emptyList()) }
+        _uiState.update { it.copy(composingWord = "", suggestions = emptyList(), inlineMath = null) }
     }
 
     private fun commitComposingVerbatim() {
@@ -634,6 +672,19 @@ class KlaviaInputController(
         if (state.composingWord.isNotEmpty()) {
             bridge?.finishComposingText()
             _uiState.update { it.copy(composingWord = "", shouldAutoCorrect = false) }
+        }
+    }
+
+    private fun refreshInlineMath() {
+        val state = _uiState.value
+        if (state.policy.mode == PrivacyMode.PASSWORD_FIELD) {
+            if (state.inlineMath != null) _uiState.update { it.copy(inlineMath = null) }
+            return
+        }
+        val before = bridge?.getTextBeforeCursor(64).orEmpty()
+        val match = CalculatorEvaluator.detectTrailingExpression(before)
+        if (match != state.inlineMath) {
+            _uiState.update { it.copy(inlineMath = match) }
         }
     }
 

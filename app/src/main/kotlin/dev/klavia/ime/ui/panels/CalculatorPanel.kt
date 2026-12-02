@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -45,7 +46,6 @@ private enum class CalcKeyRole { DIGIT, OPERATOR, UTILITY, EQUALS }
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CalculatorPanel(
-    panelHeightDp: Int,
     onInsertResult: (String) -> Unit,
     onBackToKeyboard: () -> Unit,
     onHapticTick: () -> Unit,
@@ -82,19 +82,17 @@ fun CalculatorPanel(
     )
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .height((panelHeightDp + 34).dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         // Expression & Live Result Bar + 1-tap Insert pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(44.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(colors.surfaceContainerHigh)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

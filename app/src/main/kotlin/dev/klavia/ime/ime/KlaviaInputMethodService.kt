@@ -40,6 +40,7 @@ import dev.klavia.ime.data.KlaviaStorageProvider
 import dev.klavia.ime.data.PreferencesRepository
 import dev.klavia.ime.settings.SettingsActivity
 import dev.klavia.ime.ui.keyboard.KlaviaKeyboardRoot
+import dev.klavia.ime.ui.panels.Noto3dEmojiPack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,6 +72,7 @@ class KlaviaInputMethodService :
     private lateinit var hapticController: HapticController
     private lateinit var inlineAutofillHandler: InlineAutofillHandler
     private lateinit var clipboardMonitor: ClipboardMonitor
+    private lateinit var emojiPack: Noto3dEmojiPack
 
     private val clipboardItemsFlow = MutableStateFlow<List<ClipboardItemModel>>(emptyList())
     private val recentEmojisFlow = MutableStateFlow<List<String>>(emptyList())
@@ -108,6 +110,7 @@ class KlaviaInputMethodService :
         }
 
         dictionaryRepository = AssetDictionaryRepository(this, serviceScope)
+        emojiPack = Noto3dEmojiPack(this).also { it.startPreload(serviceScope) }
         val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, EmptyUserDictionarySource)
         val glideDecoder = Shark2GlideDecoder(dictionaryRepository, EmptyUserDictionarySource)
         dictionaryRepository.startPreload { lang, geo ->
@@ -164,6 +167,7 @@ class KlaviaInputMethodService :
                     inlineAutofillViews = inlineViews,
                     clipboardItems = clipboardItems,
                     recentEmojis = recentEmojis,
+                    emojiPack = emojiPack,
                     isDirectBootLocked = !isUnlocked,
                     onKeyTap = { action ->
                         inlineAutofillHandler.clear()
@@ -181,12 +185,10 @@ class KlaviaInputMethodService :
                     onSpacebarCursorMove = { steps -> controller.onSpacebarCursorMove(steps) },
                     onBackspaceSwipeDeleteWord = { controller.onBackspaceSwipeDeleteWord() },
                     onSuggestionTap = { candidate -> controller.onSuggestionTap(candidate) },
+                    onInlineMathTap = { replace -> controller.onInlineMathTap(replace) },
                     onToggleMasterMenu = { controller.onToggleMasterMenu() },
                     onOpenPanel = { panel ->
                         controller.onSetActivePanel(panel)
-                        if (panel == ActivePanel.CLIPBOARD || panel == ActivePanel.EMOJI) {
-                            refreshAuxiliaryData()
-                        }
                     },
                     onToggleIncognito = {
                         controller.onToggleIncognito()
@@ -313,6 +315,7 @@ class KlaviaInputMethodService :
 
     override fun onDestroy() {
         clipboardMonitor.stop()
+        emojiPack.close()
         if (unlockReceiverRegistered) {
             runCatching { unregisterReceiver(userUnlockReceiver) }
             unlockReceiverRegistered = false

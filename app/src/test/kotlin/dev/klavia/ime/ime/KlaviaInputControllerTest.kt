@@ -18,6 +18,7 @@ import dev.klavia.engine.dict.SuggestionEngine
 import dev.klavia.engine.dict.SuggestionResult
 import dev.klavia.engine.geometry.LayoutGeometry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -255,5 +256,42 @@ class KlaviaInputControllerTest {
         assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
         controller.onSuggestionTap(SuggestionCandidate("HELLO", 10.0))
         assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+    }
+
+    @Test
+    fun inlineMathSuggestsResultAndSupportsReplaceOrAppendAndSkipsPasswordFields() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        // Type "50*50" -> detects "2500", tapping replace swaps "50*50" with "2500"
+        "50*50".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("2500", controller.uiState.value.inlineMath?.result)
+        controller.onInlineMathTap(replaceExpression = true)
+        assertEquals("2500", bridge.fullText)
+        assertNull(controller.uiState.value.inlineMath)
+
+        // Type " + 50/50" -> tapping append keeps expression and appends " = 2501"
+        "+50/50".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("2501", controller.uiState.value.inlineMath?.result)
+        controller.onInlineMathTap(replaceExpression = false)
+        assertEquals("2500+50/50 = 2501", bridge.fullText)
+
+        // Trailing "=" -> tapping appends answer directly after "="
+        bridge.deleteSurroundingText(bridge.fullText.length, 0)
+        "50-50=".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("0", controller.uiState.value.inlineMath?.result)
+        assertTrue(controller.uiState.value.inlineMath?.endsWithEquals == true)
+        controller.onInlineMathTap(replaceExpression = false)
+        assertEquals("50-50=0", bridge.fullText)
+
+        // Password fields must NEVER evaluate inline math
+        bridge.deleteSurroundingText(bridge.fullText.length, 0)
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
+            ImeOptionFlags.IME_ACTION_DONE,
+        )
+        "50+50".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertNull(controller.uiState.value.inlineMath)
     }
 }

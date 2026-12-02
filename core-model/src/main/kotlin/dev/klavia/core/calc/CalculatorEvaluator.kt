@@ -5,13 +5,148 @@ import java.math.MathContext
 import java.math.RoundingMode
 
 /**
- * Pure-Kotlin exact decimal evaluator for Klavia's built-in M3E Calculator panel.
- * Supports +, -, ×, ÷, parentheses, unary signs, decimals, and percentage (e.g. 200+10% = 220, 50% = 0.5).
+ * Detected trailing math expression in the user's text field for inline suggestion bar calculation.
+ */
+data class InlineMathMatch(
+    val expression: String,
+    val result: String,
+    val endsWithEquals: Boolean,
+)
+
+/**
+ * Pure-Kotlin exact decimal evaluator for inline suggestion math (e.g. `50*50` -> `2500`)
+ * and Klavia's built-in M3E Calculator panel.
+ * Supports +, -, *, ×, /, ÷, parentheses, unary signs, decimals (`.` or `,`), and `%`.
  */
 object CalculatorEvaluator {
 
     private val MC = MathContext(12, RoundingMode.HALF_UP)
     private val HUNDRED = BigDecimal(100)
+    private val OPERATOR_CHARS = setOf('+', '-', '−', '*', '×', '/', '÷', '%')
+    private val EXPR_ALLOWED_CHARS = setOf(
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+        '+', '-', '−', '*', '×', '/', '÷', '(', ')', '%', '.', ',', ' ',
+    )
+
+    /**
+     * Scans backwards from the cursor to find a valid trailing arithmetic expression
+     * such as `50*50`, `50/50`, `(12+8)*3`, `200-15%`, `2,5*4`, or `50*50=`.
+     * Returns null for plain single numbers, unary-only numbers like `-5`, or invalid expressions.
+     */
+    fun detectTrailingExpression(textBeforeCursor: String): InlineMathMatch? {
+        if (textBeforeCursor.length < 2) return null
+
+        var end = textBeforeCursor.length
+        var endsWithEquals = false
+        if (textBeforeCursor[end - 1] == '=') {
+            endsWithEquals = true
+            end--
+            while (end > 0 && textBeforeCursor[end - 1] == ' ') end--
+        }
+        if (end < 2) return null
+
+        // Trailing char of the math expression itself must be a digit, ')', or '%'
+        val lastExprChar = textBeforeCursor[end - 1]
+        if (lastExprChar !in '0'..'9' && lastExprChar != ')' && lastExprChar != '%') return null
+
+        // Scan backwards over math characters (also permitting 'x'/'х' strictly between digits, e.g. 50x50)
+        var start = end
+        while (start > 0) {
+            val c = textBeforeCursor[start - 1]
+            val isMultiplyX = (c == 'x' || c == 'X' || c == 'х' || c == 'Х') &&
+                start - 2 >= 0 && textBeforeCursor[start - 2] in '0'..'9' &&
+                start < end && textBeforeCursor[start] in '0'..'9'
+            if (c in EXPR_ALLOWED_CHARS || isMultiplyX) {
+                start--
+            } else {
+                break
+            }
+        }
+
+        // Trim leading spaces and leading commas/dots that are sentence punctuation, not part of math
+        while (start < end && (textBeforeCursor[start] == ' ' || textBeforeCursor[start] == ',' || textBeforeCursor[start] == '.')) {
+            start++
+        }
+        if (end - start < 2) return null
+
+        // If preceded directly by a letter (e.g., "abc50+50"), don't treat as standalone math
+        if (start > 0 && textBeforeCursor[start - 1].isLetter()) return null
+
+        val rawExprSlice = textBeforeCursor.substring(start, end)
+        val fullMatchedSlice = textBeforeCursor.substring(start, textBeforeCursor.length)
+
+        // Normalize digit-bounded x/х to '*'
+        val normalized = buildString(rawExprSlice.length) {
+            for (i in rawExprSlice.indices) {
+                val c = rawExprSlice[i]
+                if ((c == 'x' || c == 'X' || c == 'х' || c == 'Х') &&
+                    i > 0 && rawExprSlice[i - 1] in '0'..'9' &&
+                    i + 1 < rawExprSlice.length && rawExprSlice[i + 1] in '0'..'9'
+                ) {
+                    append('*')
+                } else {
+                    append(c)
+                }
+            }
+        }
+
+        val compact = normalized.replace(" ", "")
+        // Must contain at least one binary operator after index 0 OR a percent sign (skip plain "-5" or "50")
+        val hasBinaryOrPercent = compact.indexOf('%') >= 0 ||
+            (1 until compact.length).any { idx ->
+                val ch = compact[idx]
+                ch in OPERATOR_CHARS && ch != '%' && compact[idx - 1] != '('
+            }
+        if (!hasBinaryOrPercent) return null
+
+        // Reject expressions with standalone space-separated numbers lacking operators like "12 34+5"
+        // (If whitespace separates two digits directly, slice from after that space!)
+        val trimmedAfterBrokenSpace = trimBeforeSpaceSeparatedNumber(normalized)
+        val finalStartOffset = normalized.length - trimmedAfterBrokenSpace.length
+        val finalExprToEval = trimmedAfterBrokenSpace
+        val finalMatchedSlice = fullMatchedSlice.substring(finalStartOffset)
+
+        val compactFinal = finalExprToEval.replace(" ", "")
+        val stillHasOp = compactFinal.indexOf('%') >= 0 ||
+            (1 until compactFinal.length).any { idx ->
+                val ch = compactFinal[idx]
+                ch in OPERATOR_CHARS && ch != '%' && compactFinal[idx - 1] != '('
+            }
+        if (!stillHasOp) return null
+
+        val result = evaluate(finalExprToEval) ?: return null
+        if (result == compactFinal) return null
+
+        return InlineMathMatch(
+            expression = finalMatchedSlice,
+            result = result,
+            endsWithEquals = endsWithEquals,
+        )
+    }
+
+    private fun trimBeforeSpaceSeparatedNumber(expr: String): String {
+        // Walk backwards; if we see `<digit/closeParen> <spaces> <digit/openParen>` with no operator between, stop there
+        var i = expr.length - 1
+        while (i > 0) {
+            if (expr[i] == ' ') {
+                var right = i + 1
+                while (right < expr.length && expr[right] == ' ') right++
+                var left = i - 1
+                while (left >= 0 && expr[left] == ' ') left--
+                if (left >= 0 && right < expr.length) {
+                    val lc = expr[left]
+                    val rc = expr[right]
+                    val leftIsValueEnd = lc in '0'..'9' || lc == ')' || lc == '%'
+                    val rightIsValueStart = rc in '0'..'9' || rc == '('
+                    if (leftIsValueEnd && rightIsValueStart) {
+                        return expr.substring(right)
+                    }
+                }
+            }
+            i--
+        }
+        return expr
+    }
 
     fun evaluate(raw: String): String? {
         val expr = raw

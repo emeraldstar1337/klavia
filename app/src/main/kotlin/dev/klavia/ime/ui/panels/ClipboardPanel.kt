@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,7 +40,6 @@ fun ClipboardPanel(
     items: List<ClipboardItemModel>,
     isIncognito: Boolean,
     isDirectBootLocked: Boolean,
-    panelHeightDp: Int,
     onPaste: (String) -> Unit,
     onTogglePin: (Long) -> Unit,
     onDelete: (Long) -> Unit,
@@ -54,9 +54,7 @@ fun ClipboardPanel(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .height((panelHeightDp + 24).dp),
+        modifier = modifier.fillMaxSize(),
     ) {
         if (isDirectBootLocked) {
             Box(

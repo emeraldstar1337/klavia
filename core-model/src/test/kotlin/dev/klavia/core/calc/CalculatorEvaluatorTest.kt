@@ -33,4 +33,29 @@ class CalculatorEvaluatorTest {
         assertEquals(")", CalculatorEvaluator.nextParenthesis("(2+3"))
         assertEquals("×(", CalculatorEvaluator.nextParenthesis("(2+3)"))
     }
+
+    @Test
+    fun detectsInlineTrailingMathExpressionsAccurately() {
+        assertEquals(InlineMathMatch("50*50", "2500", false), CalculatorEvaluator.detectTrailingExpression("50*50"))
+        assertEquals(InlineMathMatch("50/50", "1", false), CalculatorEvaluator.detectTrailingExpression("50/50"))
+        assertEquals(InlineMathMatch("50-50", "0", false), CalculatorEvaluator.detectTrailingExpression("50-50"))
+        assertEquals(InlineMathMatch("50+50", "100", false), CalculatorEvaluator.detectTrailingExpression("50+50"))
+        assertEquals(InlineMathMatch("50*50", "2500", false), CalculatorEvaluator.detectTrailingExpression("итого 50*50"))
+        assertEquals(InlineMathMatch("50 * 50", "2500", false), CalculatorEvaluator.detectTrailingExpression("купи 50 * 50"))
+        assertEquals(InlineMathMatch("50x50", "2500", false), CalculatorEvaluator.detectTrailingExpression("50x50"))
+        assertEquals(InlineMathMatch("50х50", "2500", false), CalculatorEvaluator.detectTrailingExpression("50х50"))
+        assertEquals(InlineMathMatch("2,5*4", "10", false), CalculatorEvaluator.detectTrailingExpression("2,5*4"))
+        assertEquals(InlineMathMatch("(12+8)*3", "60", false), CalculatorEvaluator.detectTrailingExpression("цена (12+8)*3"))
+        assertEquals(InlineMathMatch("50*50=", "2500", true), CalculatorEvaluator.detectTrailingExpression("50*50="))
+        assertEquals(InlineMathMatch("200-15%", "170", false), CalculatorEvaluator.detectTrailingExpression("200-15%"))
+        assertEquals(InlineMathMatch("50+50", "100", false), CalculatorEvaluator.detectTrailingExpression("12 50+50"))
+
+        // Must NOT trigger on plain numbers, unary-only signs, words, or invalid expressions
+        assertNull(CalculatorEvaluator.detectTrailingExpression("50"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("-5"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("abc50+50"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("50/0"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("50*"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("привет"))
+    }
 }

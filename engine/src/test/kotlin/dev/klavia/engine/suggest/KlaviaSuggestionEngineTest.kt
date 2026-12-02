@@ -169,10 +169,17 @@ class KlaviaSuggestionEngineTest {
     fun shortPrefixCompletionsReturnTopFrequencyWordsAcrossFullRange() {
         val engine = buildEngine()
 
-        val ruPr = engine.suggest("пр", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        val ruPriv = engine.suggest("прив", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
         assertTrue(
-            "Expected 'привет' or 'просто' for 'пр', got ${ruPr.candidates.map { it.word }}",
-            ruPr.candidates.any { it.word == "привет" || it.word == "просто" },
+            "Expected 'привет' for 'прив', got ${ruPriv.candidates.map { it.word }}",
+            ruPriv.candidates.any { it.word == "привет" },
+        )
+        assertFalse("Prefix completion 'прив' -> 'привет' must be tap-only, not Space autocorrect", ruPriv.shouldAutoCorrect)
+
+        val ruPro = engine.suggest("про", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue(
+            "Expected 'просто' for 'про', got ${ruPro.candidates.map { it.word }}",
+            ruPro.candidates.any { it.word == "просто" },
         )
 
         val enT = engine.suggest("t", null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
@@ -191,5 +198,55 @@ class KlaviaSuggestionEngineTest {
 
         val enIdle = engine.suggest("", previousWord = null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
         assertTrue("Idle field with no previous word must return empty suggestions", enIdle.candidates.isEmpty())
+    }
+
+    @Test
+    fun shortRussianAndEnglishTyposPreferAdjacentHighFreqWordsAndNeverHijackPrefixCompletions() {
+        val engine = buildEngine()
+
+        // User's exact Russian cases: "иы" -> "ты" (NOT "иван"), "тв" -> "ты" (NOT "творчество")
+        val iy = engine.suggest("иы", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'ты' for 'иы', got ${iy.candidates}", "ты", iy.candidates.first().word)
+        assertTrue(iy.shouldAutoCorrect)
+        assertFalse("Must never suggest 'иван' for 'иы'", iy.candidates.any { it.word.equals("иван", ignoreCase = true) })
+
+        val tv = engine.suggest("тв", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'ты' for 'тв', got ${tv.candidates}", "ты", tv.candidates.first().word)
+        assertTrue(tv.shouldAutoCorrect)
+        assertFalse("Must never autocorrect 'тв' to 'творчество'", tv.candidates.first().word.startsWith("творч"))
+
+        // Prefix completions MUST NOT trigger automatic Space replacement
+        val iv = engine.suggest("ив", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Prefix 'ив' must NOT auto-correct to 'иван': ${iv.candidates}", iv.shouldAutoCorrect)
+
+        val tvorche = engine.suggest("творче", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertTrue("Expected 'творчество' completion for 'творче', got ${tvorche.candidates}", tvorche.candidates.any { it.word.startsWith("творчеств") })
+        assertFalse("Prefix 'творче' must NOT auto-correct on Space: ${tvorche.candidates}", tvorche.shouldAutoCorrect)
+
+        // Adjacent 2-char typo 'пр' (р next to о) legitimately offers 'по' (NOT 'привет'/'программа')
+        val pr = engine.suggest("пр", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected adjacent typo 'по' for 'пр', got ${pr.candidates}", "по", pr.candidates.first().word)
+
+        // English adjacent/transposition typos & prefix non-hijacking
+        val tge = engine.suggest("tge", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'the' for 'tge', got ${tge.candidates}", "the", tge.candidates.first().word)
+        assertTrue(tge.shouldAutoCorrect)
+
+        val yiu = engine.suggest("yiu", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'you' for 'yiu', got ${yiu.candidates}", "you", yiu.candidates.first().word)
+        assertTrue(yiu.shouldAutoCorrect)
+
+        val adn = engine.suggest("adn", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'and' for 'adn', got ${adn.candidates}", "and", adn.candidates.first().word)
+        assertTrue(adn.shouldAutoCorrect)
+
+        val th = engine.suggest("th", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Prefix 'th' must NOT auto-correct on Space: ${th.candidates}", th.shouldAutoCorrect)
+
+        val tvEn = engine.suggest("tv", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Known English word 'tv' must NOT auto-correct: ${tvEn.candidates}", tvEn.shouldAutoCorrect)
+
+        val caps = engine.suggest("API", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Short ALL-CAPS acronym must NOT auto-correct", caps.shouldAutoCorrect)
     }
 }

@@ -9,7 +9,6 @@ import dev.klavia.engine.dict.SuggestionResult
 import dev.klavia.engine.dict.UserDictionarySource
 import dev.klavia.engine.geometry.LayoutGeometry
 import kotlin.math.abs
-import kotlin.math.ln
 import kotlin.math.min
 
 class KlaviaSuggestionEngine(
@@ -43,12 +42,12 @@ class KlaviaSuggestionEngine(
         val isExactKnown = exactStaticId >= 0 || userExact != null
 
         // Gather candidate word IDs from static dictionary
-        val candidateIds = LinkedHashSet<Int>(48)
+        val candidateIds = LinkedHashSet<Int>(64)
 
         // 1. Folded exact matches (handles е <-> ё directly)
         for (id in dict.foldedIds(folded)) candidateIds.add(id)
 
-        // 2. Prefix completions
+        // 2. Prefix completions (tap-to-complete suggestions; NEVER auto-corrected on Space!)
         for (id in dict.prefixMatches(folded, maxCandidates = 20)) candidateIds.add(id)
 
         // 3. SymSpell delete-1 typo retrieval
@@ -67,7 +66,7 @@ class KlaviaSuggestionEngine(
                 for (id in dict.delete1Matches(del)) candidateIds.add(id)
             }
 
-            // 3c. Adjacent transpositions (teh -> the, сегодян -> сегодня)
+            // 3c. Adjacent transpositions (teh -> the, сегодян -> сегодня, ot -> to)
             val chars = folded.toCharArray()
             for (i in 0 until chars.size - 1) {
                 if (chars[i] == chars[i + 1]) continue
@@ -76,8 +75,9 @@ class KlaviaSuggestionEngine(
                 chars[i + 1] = tmp
                 val swapped = String(chars)
                 for (id in dict.foldedIds(swapped)) candidateIds.add(id)
-                // Also delete-1 of swapped for minor compound errors
-                for (id in dict.delete1Matches(swapped).take(4)) candidateIds.add(id)
+                if (folded.length >= 4) {
+                    for (id in dict.delete1Matches(swapped).take(4)) candidateIds.add(id)
+                }
                 chars[i + 1] = chars[i]
                 chars[i] = tmp
             }
@@ -92,29 +92,43 @@ class KlaviaSuggestionEngine(
             val freq = dict.frequency(id)
             val bigramBoost = bigramWeights[dict.lowerWords[id]] ?: 0.0
 
-            val (editCost, isPrefix) = computeDistance(folded, wordFolded, dict.lowerWords[id], lower, geometry)
-            if (editCost > 2.2 && !isPrefix) continue
+            val distanceInfo = computeDistance(folded, wordFolded, dict.lowerWords[id], lower, geometry)
+            if (distanceInfo.editCost > 1.85 && !distanceInfo.isPrefixCompletion) continue
 
-            // AOSP frequencies (1..255) are already log-probability scaled
-            val freqScore = freq.toDouble() / 22.0
-            val prefixBonus = if (isPrefix && wordFolded.length > folded.length) {
-                val extraChars = wordFolded.length - folded.length
-                (1.1 - extraChars * 0.35).coerceAtLeast(-0.6)
-            } else {
-                0.0
-            }
+            // AOSP frequencies (1..255) are log-scaled -> linear divide yields balanced log-odds score
+            val freqScore = freq.toDouble() / 20.0
             val exactBonus = when {
-                dict.lowerWords[id] == lower -> 4.8
-                wordFolded == folded -> 4.3 // е/ё match (e.g. елка -> ёлка)
+                dict.lowerWords[id] == lower -> 5.2
+                wordFolded == folded -> 4.6 // е/ё match (e.g. елка -> ёлка)
                 else -> 0.0
             }
 
-            val total = freqScore + bigramBoost + prefixBonus + exactBonus - editCost * 3.8
+            val total = if (distanceInfo.isPrefixCompletion) {
+                val extraChars = wordFolded.length - folded.length
+                val prefixPenalty = when {
+                    isExactKnown -> 0.30 + extraChars * 0.28 // User typed a valid word: offer natural completions (про -> просто)
+                    folded.length <= 3 -> 1.35 + extraChars * 0.85 // Unknown short input: close typos (тв -> ты) beat long prefixes (творчество)
+                    else -> 0.35 + extraChars * 0.42
+                }
+                freqScore + bigramBoost - prefixPenalty
+            } else {
+                // Penalize length mismatch on very short 2-char inputs so "иы"/"тв" prefer 2-char "ты"/"мы"
+                val shortLenPenalty = if (folded.length == 2 && wordFolded.length != 2) 1.8 else 0.0
+                freqScore + bigramBoost + exactBonus - distanceInfo.editCost * 3.6 - shortLenPenalty
+            }
+
             val cased = applyCasing(word, composing)
             val key = cased.lowercase()
             val prev = scored[key]
             if (prev == null || total > prev.score) {
-                scored[key] = ScoredEntry(cased, total, editCost, isExactOrYo = (wordFolded == folded))
+                scored[key] = ScoredEntry(
+                    word = cased,
+                    score = total,
+                    editCost = distanceInfo.editCost,
+                    frequency = freq,
+                    isPrefixCompletion = distanceInfo.isPrefixCompletion,
+                    isExactOrYo = (wordFolded == folded),
+                )
             }
         }
 
@@ -124,13 +138,21 @@ class KlaviaSuggestionEngine(
             for (u in userMatches) {
                 val cased = applyCasing(u.word, composing)
                 val extra = (u.word.length - lower.length).coerceAtLeast(0)
-                val score = (u.frequency.coerceIn(1, 255).toDouble() / 20.0) + 1.4 - extra * 0.3 +
-                    (if (u.word.equals(lower, ignoreCase = true)) 4.8 else 0.0) +
+                val isExact = u.word.equals(lower, ignoreCase = true)
+                val score = (u.frequency.coerceIn(1, 255).toDouble() / 20.0) + 1.4 - extra * 0.35 +
+                    (if (isExact) 5.2 else 0.0) +
                     (bigramWeights[u.word.lowercase()] ?: 0.0)
                 val key = cased.lowercase()
                 val prev = scored[key]
                 if (prev == null || score > prev.score) {
-                    scored[key] = ScoredEntry(cased, score, editCost = 0.0, isExactOrYo = u.word.equals(lower, ignoreCase = true))
+                    scored[key] = ScoredEntry(
+                        word = cased,
+                        score = score,
+                        editCost = 0.0,
+                        frequency = u.frequency.coerceIn(1, 255),
+                        isPrefixCompletion = extra > 0,
+                        isExactOrYo = isExact,
+                    )
                 }
             }
         }
@@ -138,12 +160,27 @@ class KlaviaSuggestionEngine(
         val ranked = scored.values.sortedByDescending { it.score }
         val top = ranked.firstOrNull()
 
-        // Decide whether Space/punctuation should auto-correct
+        // Strict length-aware autocorrect policy:
+        // 1. NEVER autocorrect an already-valid word.
+        // 2. NEVER autocorrect a prefix completion (e.g. "тв" -> "творчество", "ив" -> "иван", "th" -> "that").
+        // 3. NEVER autocorrect short ALL-CAPS acronyms (TV, API, URL, США).
+        // 4. For 2-char unknown typos ("иы", "тв"), only auto-correct to high-frequency 2-char neighbor/transposition typos ("ты").
+        val isShortAllCaps = composing.length in 2..4 && composing.all { it.isLetter() && it.isUpperCase() }
         val shouldAutoCorrect = top != null &&
             composing.length >= 2 &&
             !isExactKnown &&
+            !isShortAllCaps &&
+            !top.isPrefixCompletion &&
             !top.word.equals(composing, ignoreCase = true) &&
-            top.editCost <= 1.35
+            when {
+                top.isExactOrYo -> true // e.g. елка -> ёлка when exact form is absent
+                composing.length == 2 ->
+                    top.word.length == 2 && top.editCost <= 0.65 && top.frequency >= 155
+                composing.length == 3 ->
+                    abs(top.word.length - 3) <= 1 && top.editCost <= 0.85 && top.frequency >= 130
+                else ->
+                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 1.15 && top.frequency >= 85
+            }
 
         val finalList = ArrayList<SuggestionCandidate>(maxResults)
         if (top != null) {
@@ -190,7 +227,6 @@ class KlaviaSuggestionEngine(
         maxResults: Int,
     ): SuggestionResult {
         if (previousWord.isNullOrBlank()) {
-            // Keep idle empty fields clear so the 5-icon M3E toolbar & Android 11+ Inline Autofill appear
             return SuggestionResult(candidates = emptyList(), shouldAutoCorrect = false)
         }
 
@@ -235,20 +271,29 @@ class KlaviaSuggestionEngine(
         return map
     }
 
+    private data class DistanceInfo(
+        val editCost: Double,
+        val isPrefixCompletion: Boolean,
+    )
+
     private fun computeDistance(
         queryFolded: String,
         targetFolded: String,
         targetLower: String,
         queryLower: String,
         geometry: LayoutGeometry,
-    ): Pair<Double, Boolean> {
-        if (queryLower == targetLower) return 0.0 to true
-        if (queryFolded == targetFolded) return 0.05 to true // е/ё match
-        if (targetFolded.startsWith(queryFolded)) return 0.0 to true
-        if (abs(queryFolded.length - targetFolded.length) > 2) return 3.0 to false
+    ): DistanceInfo {
+        if (queryLower == targetLower) return DistanceInfo(0.0, isPrefixCompletion = false)
+        if (queryFolded == targetFolded) return DistanceInfo(0.05, isPrefixCompletion = false)
+        if (targetFolded.startsWith(queryFolded) && targetFolded.length > queryFolded.length) {
+            return DistanceInfo(0.0, isPrefixCompletion = true)
+        }
+        if (abs(queryFolded.length - targetFolded.length) > 2) {
+            return DistanceInfo(3.0, isPrefixCompletion = false)
+        }
 
         val dist = weightedDamerauLevenshtein(queryFolded, targetFolded, geometry)
-        return dist to false
+        return DistanceInfo(dist, isPrefixCompletion = false)
     }
 
     private fun weightedDamerauLevenshtein(a: String, b: String, geometry: LayoutGeometry): Double {
@@ -267,21 +312,21 @@ class KlaviaSuggestionEngine(
                     else -> {
                         val keyDist = geometry.keyDistance(ca, cb)
                         when {
-                            keyDist <= 1.25f -> 0.55 // Immediate neighbor key fat-finger
-                            keyDist <= 2.1f -> 0.85
-                            else -> 1.15
+                            keyDist <= 1.25f -> 0.42 // Immediate neighbor key fat-finger (и<->т, в<->ы, g<->h)
+                            keyDist <= 1.75f -> 0.78 // Diagonal neighbor
+                            else -> 1.28             // Distant key substitution
                         }
                     }
                 }
                 // Omitting or accidentally doubling a repeated letter is very common (helo->hello, клас->класс)
-                val delCost = if (i > 1 && ca == a[i - 2]) 0.45 else 0.95
-                val insCost = if (j > 1 && cb == b[j - 2]) 0.45 else 0.95
+                val delCost = if (i > 1 && ca == a[i - 2]) 0.42 else 0.95
+                val insCost = if (j > 1 && cb == b[j - 2]) 0.42 else 0.95
                 var best = min(
                     min(dp[i - 1][j] + delCost, dp[i][j - 1] + insCost),
                     dp[i - 1][j - 1] + subCost,
                 )
                 if (i > 1 && j > 1 && ca == b[j - 2] && a[i - 2] == cb) {
-                    best = min(best, dp[i - 2][j - 2] + 0.6) // Adjacent transposition
+                    best = min(best, dp[i - 2][j - 2] + 0.55) // Adjacent transposition (teh->the)
                 }
                 dp[i][j] = best
             }
@@ -304,6 +349,8 @@ class KlaviaSuggestionEngine(
         val word: String,
         val score: Double,
         val editCost: Double,
+        val frequency: Int,
+        val isPrefixCompletion: Boolean,
         val isExactOrYo: Boolean,
     )
 }

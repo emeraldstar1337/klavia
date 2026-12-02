@@ -1,5 +1,6 @@
 package dev.klavia.ime.ui.panels
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
@@ -26,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,22 +49,26 @@ import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 private enum class EmojiTab { RECENT, ALL }
 
 /**
- * 2-tab Emoji panel per user feedback:
- * Tab 1: Recents ("Недавние")
- * Tab 2: Single large scrollable list of all emojis ("Все")
+ * 2-tab Emoji panel rendering all 1,721 official Unicode 18.0 emojis in Google's Android 17 Noto 3D style
+ * on every Android version (API 26+):
+ * - Tab 1: "Недавние" (Recents)
+ * - Tab 2: "Все" (Single smooth scrollable grid of all 1,721 emojis)
+ * Uses exact fillMaxSize() inside the fixed-height panel container so entering/leaving never resizes the IME window.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EmojiPanel(
+    emojiPack: Noto3dEmojiPack?,
     recentEmojis: List<String>,
     isIncognito: Boolean,
-    panelHeightDp: Int,
     onEmojiSelected: (String) -> Unit,
     onBackspace: () -> Unit,
     onBackToKeyboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val allEmojis by (emojiPack?.allEmojis?.collectAsState() ?: remember { mutableStateOf(EmojiData.fallbackEmojis) })
+
     var selectedTab by remember {
         mutableStateOf(if (!isIncognito && recentEmojis.isNotEmpty()) EmojiTab.RECENT else EmojiTab.ALL)
     }
@@ -64,13 +76,14 @@ fun EmojiPanel(
     val displayedEmojis = if (selectedTab == EmojiTab.RECENT) {
         if (isIncognito) emptyList() else recentEmojis
     } else {
-        EmojiData.allEmojis
+        allEmojis
     }
 
+    val allGridState = rememberLazyGridState()
+    val recentGridState = rememberLazyGridState()
+
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .height((panelHeightDp + 24).dp),
+        modifier = modifier.fillMaxSize(),
     ) {
         if (displayedEmojis.isEmpty()) {
             Box(
@@ -91,28 +104,25 @@ fun EmojiPanel(
             }
         } else {
             LazyVerticalGrid(
+                state = if (selectedTab == EmojiTab.RECENT) recentGridState else allGridState,
                 columns = GridCells.Fixed(8),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(
                     items = displayedEmojis,
                     key = { emoji -> "${selectedTab.name}_$emoji" },
-                    contentType = { "emoji" },
+                    contentType = { "emoji3d" },
                 ) { emoji ->
-                    Box(
-                        modifier = Modifier
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onEmojiSelected(emoji) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(text = emoji, fontSize = 25.sp)
-                    }
+                    Noto3dEmojiCell(
+                        emoji = emoji,
+                        emojiPack = emojiPack,
+                        onClick = { onEmojiSelected(emoji) },
+                    )
                 }
             }
         }
@@ -127,8 +137,8 @@ fun EmojiPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(colors.secondaryContainer)
                     .clickable(onClick = onBackToKeyboard)
                     .padding(horizontal = 14.dp),
@@ -154,12 +164,12 @@ fun EmojiPanel(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(40.dp)
                         .clip(
                             if (recentSel) {
-                                RoundedCornerShape(22.dp)
+                                RoundedCornerShape(20.dp)
                             } else {
-                                RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+                                RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 6.dp, bottomEnd = 6.dp)
                             },
                         )
                         .background(if (recentSel) colors.primary else colors.surfaceContainerHigh)
@@ -187,12 +197,12 @@ fun EmojiPanel(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp)
+                        .height(40.dp)
                         .clip(
                             if (allSel) {
-                                RoundedCornerShape(22.dp)
+                                RoundedCornerShape(20.dp)
                             } else {
-                                RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 22.dp, bottomEnd = 22.dp)
+                                RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp)
                             },
                         )
                         .background(if (allSel) colors.primary else colors.surfaceContainerHigh)
@@ -220,8 +230,8 @@ fun EmojiPanel(
 
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(colors.secondaryContainer)
                     .clickable(onClick = onBackspace),
                 contentAlignment = Alignment.Center,
@@ -233,6 +243,47 @@ fun EmojiPanel(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun Noto3dEmojiCell(
+    emoji: String,
+    emojiPack: Noto3dEmojiPack?,
+    onClick: () -> Unit,
+) {
+    // Synchronous O(1) cache check avoids any 1-frame flicker on preloaded/scrolled items
+    var bitmap by remember(emoji, emojiPack) {
+        mutableStateOf<ImageBitmap?>(emojiPack?.getCachedBitmap(emoji))
+    }
+    val hasPackGlyph = emojiPack != null && emojiPack.hasGlyph(emoji)
+
+    if (bitmap == null && emojiPack != null) {
+        LaunchedEffect(emoji, emojiPack) {
+            bitmap = emojiPack.loadBitmap(emoji)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = emoji,
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.Medium,
+                modifier = Modifier.size(30.dp),
+            )
+        } else if (!hasPackGlyph) {
+            // Fallback for rare legacy recent emojis outside the pack
+            Text(text = emoji, fontSize = 24.sp)
         }
     }
 }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.klavia.core.calc.InlineMathMatch
 import dev.klavia.core.model.ActivePanel
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.ime.R
@@ -61,18 +62,20 @@ import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 
 private enum class CenterStripMode {
     MASTER_MENU,
+    INLINE_MATH,
     INLINE_AUTOFILL,
     SUGGESTIONS,
 }
 
 /**
  * Strictly follows reference TopBar layout:
- * [ Master Grid / Incognito Hat+Glasses ] [ Suggestions / Autofill / Master Menu ] [ Clipboard ] [ Emoji ]
+ * [ Master Grid / Incognito Hat+Glasses ] [ Suggestions / Inline Math / Autofill / Master Menu ] [ Clipboard ] [ Emoji ]
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KlaviaTopBar(
     suggestions: List<SuggestionCandidate>,
+    inlineMath: InlineMathMatch?,
     isComposing: Boolean,
     inlineAutofillViews: List<View>,
     showSuggestionsEnabled: Boolean,
@@ -80,6 +83,7 @@ fun KlaviaTopBar(
     activePanel: ActivePanel,
     isIncognito: Boolean,
     onSuggestionTap: (SuggestionCandidate) -> Unit,
+    onInlineMathTap: (replaceExpression: Boolean) -> Unit,
     onToggleMasterMenu: () -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onToggleIncognito: () -> Unit,
@@ -91,6 +95,7 @@ fun KlaviaTopBar(
 
     val centerMode = when {
         masterMenuOpen -> CenterStripMode.MASTER_MENU
+        inlineMath != null && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_MATH
         inlineAutofillViews.isNotEmpty() && !isComposing -> CenterStripMode.INLINE_AUTOFILL
         else -> CenterStripMode.SUGGESTIONS
     }
@@ -144,6 +149,40 @@ fun KlaviaTopBar(
                             },
                             onOpenSettings = onOpenSettings,
                         )
+                    }
+                    CenterStripMode.INLINE_MATH -> {
+                        val math = inlineMath
+                        if (math != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (math.endsWithEquals) {
+                                    SuggestionPillChip(
+                                        word = math.result,
+                                        isPrimary = true,
+                                        onClick = { onInlineMathTap(false) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    SuggestionPillChip(
+                                        word = math.result,
+                                        isPrimary = true,
+                                        onClick = { onInlineMathTap(true) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SuggestionPillChip(
+                                        word = "= ${math.result}",
+                                        isPrimary = false,
+                                        onClick = { onInlineMathTap(false) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.fillMaxWidth())
+                        }
                     }
                     CenterStripMode.INLINE_AUTOFILL -> {
                         InlineAutofillStrip(views = inlineAutofillViews)
