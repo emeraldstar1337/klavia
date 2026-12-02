@@ -1,0 +1,167 @@
+package dev.klavia.engine.suggest
+
+import dev.klavia.core.layout.KeyboardLayoutBuilder
+import dev.klavia.core.model.FieldContext
+import dev.klavia.core.model.ImeActionType
+import dev.klavia.core.model.KeyboardLanguage
+import dev.klavia.core.model.KeyboardLayer
+import dev.klavia.core.model.ShiftState
+import dev.klavia.dictcompiler.CorpusParser
+import dev.klavia.dictcompiler.KdictCompiler
+import dev.klavia.engine.dict.DictionaryRepository
+import dev.klavia.engine.dict.KdictReader
+import dev.klavia.engine.dict.StaticDictionary
+import dev.klavia.engine.dict.UserDictionarySource
+import dev.klavia.engine.dict.UserWordEntry
+import dev.klavia.engine.geometry.LayoutGeometry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+class KlaviaSuggestionEngineTest {
+
+    companion object {
+        private lateinit var ruDict: StaticDictionary
+        private lateinit var enDict: StaticDictionary
+        private lateinit var ruGeo: LayoutGeometry
+        private lateinit var enGeo: LayoutGeometry
+
+        @JvmStatic
+        @BeforeClass
+        fun setUpDictionaries() {
+            val root = findRepoRoot()
+            ruDict = compileAndRead("ru", File(root, "dict-compiler/corpora/ru_corpus.txt"))
+            enDict = compileAndRead("en", File(root, "dict-compiler/corpora/en_corpus.txt"))
+            ruGeo = LayoutGeometry.fromLayout(
+                KeyboardLayoutBuilder.build(
+                    KeyboardLanguage.RU, KeyboardLayer.LETTERS, ShiftState.OFF,
+                    showNumberRow = false, ImeActionType.ENTER, FieldContext.NORMAL,
+                ),
+            )
+            enGeo = LayoutGeometry.fromLayout(
+                KeyboardLayoutBuilder.build(
+                    KeyboardLanguage.EN, KeyboardLayer.LETTERS, ShiftState.OFF,
+                    showNumberRow = false, ImeActionType.ENTER, FieldContext.NORMAL,
+                ),
+            )
+        }
+
+        private fun compileAndRead(lang: String, corpusFile: File): StaticDictionary {
+            val corpus = corpusFile.bufferedReader(Charsets.UTF_8).use { CorpusParser.parse(it) }
+            val baos = ByteArrayOutputStream()
+            KdictCompiler.compile(lang, corpus, baos)
+            return KdictReader.read(ByteArrayInputStream(baos.toByteArray()))
+        }
+
+        private fun findRepoRoot(): File {
+            var cur = File(System.getProperty("user.dir") ?: ".")
+            while (!File(cur, "dict-compiler/corpora").exists() && cur.parentFile != null) {
+                cur = cur.parentFile
+            }
+            return cur
+        }
+    }
+
+    private class FakeUserDict(
+        private val words: List<UserWordEntry> = emptyList(),
+        private val bigrams: Map<String, List<String>> = emptyMap(),
+    ) : UserDictionarySource {
+        override fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<UserWordEntry> =
+            words.filter { it.language == language && it.word.lowercase().startsWith(prefix.lowercase()) }.take(limit)
+
+        override fun lookupExact(word: String, language: KeyboardLanguage): UserWordEntry? =
+            words.firstOrNull { it.language == language && it.word.equals(word, ignoreCase = true) }
+
+        override fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int): List<String> =
+            bigrams[previousWord.lowercase()].orEmpty().take(limit)
+    }
+
+    private fun buildEngine(userDict: UserDictionarySource = FakeUserDict()): KlaviaSuggestionEngine {
+        val repo = object : DictionaryRepository {
+            override fun dictionaryFor(language: KeyboardLanguage): StaticDictionary =
+                if (language == KeyboardLanguage.RU) ruDict else enDict
+
+            override fun geometryFor(language: KeyboardLanguage): LayoutGeometry =
+                if (language == KeyboardLanguage.RU) ruGeo else enGeo
+        }
+        return KlaviaSuggestionEngine(repo, userDict)
+    }
+
+    @Test
+    fun correctsRussianProximityTranspositionAndYoTypos() {
+        val engine = buildEngine()
+
+        // Adjacent key substitution on ЙЦУКЕН: н is next to е
+        val privnt = engine.suggest("привнт", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertEquals("привет", privnt.candidates.first().word)
+        assertTrue(privnt.shouldAutoCorrect)
+        assertTrue("Verbatim typed text must stay available", privnt.candidates.any { it.word == "привнт" })
+
+        // Transposition: сегодян -> сегодня
+        val segodyan = engine.suggest("сегодян", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertEquals("сегодня", segodyan.candidates.first().word)
+
+        // Cyrillic е/ё equivalence: елка -> ёлка
+        val elka = engine.suggest("елка", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue("Expected ёлка in suggestions: ${elka.candidates}", elka.candidates.any { it.word == "ёлка" })
+    }
+
+    @Test
+    fun correctsEnglishTyposAndPreservesCapitalization() {
+        val engine = buildEngine()
+
+        val teh = engine.suggest("teh", null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertEquals("the", teh.candidates.first().word)
+        assertTrue(teh.shouldAutoCorrect)
+
+        val helo = engine.suggest("Helo", null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertEquals("Hello", helo.candidates.first().word)
+    }
+
+    @Test
+    fun predictsNextWordFromBigramsInRuAndEn() {
+        val engine = buildEngine()
+
+        val afterKak = engine.suggest("", previousWord = "как", KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue("Expected 'дела' after 'как', got ${afterKak.candidates}", afterKak.candidates.any { it.word == "дела" })
+
+        val afterThank = engine.suggest("", previousWord = "thank", KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertEquals("you", afterThank.candidates.first().word)
+    }
+
+    @Test
+    fun incognitoModeStrictlyIsolatesPersonalDictionaryReads() {
+        val personal = FakeUserDict(
+            words = listOf(UserWordEntry(word = "клавиатурщик", frequency = 250, language = KeyboardLanguage.RU)),
+            bigrams = mapOf("секрет" to listOf("парольчик")),
+        )
+        val engine = buildEngine(personal)
+
+        val normal = engine.suggest("клавиатурщ", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue(normal.candidates.any { it.word == "клавиатурщик" })
+
+        val incognito = engine.suggest("клавиатурщ", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Personal word leaked in incognito!", incognito.candidates.any { it.word == "клавиатурщик" })
+
+        val incogNext = engine.suggest("", previousWord = "секрет", KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Personal bigram leaked in incognito!", incogNext.candidates.any { it.word == "парольчик" })
+    }
+
+    @Test
+    fun offensiveWordFilterHidesFlaggedWordsWhenEnabled() {
+        val engine = buildEngine()
+        val offensiveWord = enDict.words.indices.first { enDict.isOffensive(it) }.let { enDict.words[it] }
+        val prefix = offensiveWord.take((offensiveWord.length - 1).coerceAtLeast(2))
+
+        val filtered = engine.suggest(prefix, null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertFalse(
+            "Offensive word '$offensiveWord' must be hidden when hideOffensive=true",
+            filtered.candidates.any { it.word.equals(offensiveWord, ignoreCase = true) },
+        )
+    }
+}

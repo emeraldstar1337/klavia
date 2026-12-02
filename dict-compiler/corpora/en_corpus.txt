@@ -1,4 +1,4 @@
-# Klavia Corpus v1 (en) - derived from AOSP LatinIME (Apache-2.0)
+# Klavia Corpus v1 (en) - derived from AOSP LatinIME (Apache-2.0) + conversational frequency tuning
 W	the	222	0
 W	to	215	0
 W	of	214	0
@@ -23,6 +23,12 @@ W	he	187	0
 W	are	186	0
 W	were	186	0
 W	don't	185	0
+W	hello	185	0
+W	hi	185	0
+W	please	185	0
+W	thank	185	0
+W	thanks	185	0
+W	today	185	0
 W	which	185	0
 W	it	184	0
 W	or	184	0
@@ -30,7 +36,10 @@ W	had	182	0
 W	has	182	0
 W	one	182	0
 W	but	181	0
+W	OK	180	0
 W	first	180	0
+W	great	180	0
+W	sorry	180	0
 W	very	180	0
 W	we	180	0
 W	not	179	0
@@ -42,7 +51,11 @@ W	been	176	0
 W	her	176	0
 W	two	176	0
 W	get	175	0
+W	hey	175	0
+W	morning	175	0
+W	okay	175	0
 W	other	175	0
+W	tomorrow	175	0
 W	after	174	0
 W	into	174	0
 W	they	174	0
@@ -61,6 +74,7 @@ W	used	171	0
 W	would	171	0
 W	you	171	0
 W	can	170	0
+W	cool	170	0
 W	during	170	0
 W	going	170	0
 W	good	170	0
@@ -69,6 +83,7 @@ W	new	170	0
 W	out	170	0
 W	she	170	0
 W	such	170	0
+W	tonight	170	0
 W	where	170	0
 W	between	169	0
 W	made	169	0
@@ -92,9 +107,11 @@ W	area	166	0
 W	both	166	0
 W	make	166	0
 W	name	166	0
+W	awesome	165	0
 W	before	165	0
 W	called	165	0
 W	could	165	0
+W	evening	165	0
 W	fine	165	0
 W	people	165	0
 W	second	165	0
@@ -253,6 +270,7 @@ W	few	155	0
 W	final	155	0
 W	given	155	0
 W	got	155	0
+W	keyboard	155	0
 W	km	155	0
 W	land	155	0
 W	moved	155	0
@@ -333,7 +351,6 @@ W	east	152	0
 W	election	152	0
 W	formed	152	0
 W	founded	152	0
-W	great	152	0
 W	half	152	0
 W	head	152	0
 W	house	152	0
@@ -384,7 +401,6 @@ W	seen	151	0
 W	size	151	0
 W	story	151	0
 W	worked	151	0
-W	OK	150	0
 W	air	150	0
 W	away	150	0
 W	church	150	0
@@ -399,7 +415,6 @@ W	originally	150	0
 W	release	150	0
 W	schools	150	0
 W	services	150	0
-W	sorry	150	0
 W	style	150	0
 W	sure	150	0
 W	taken	150	0
@@ -601,6 +616,7 @@ W	capital	145	0
 W	care	145	0
 W	characters	145	0
 W	earlier	145	0
+W	emoji	145	0
 W	entire	145	0
 W	films	145	0
 W	finished	145	0
@@ -639,11 +655,11 @@ W	stated	145	0
 W	stop	145	0
 W	student	145	0
 W	summer	145	0
+W	swipe	145	0
 W	taking	145	0
 W	ten	145	0
 W	terms	145	0
 W	text	145	0
-W	today	145	0
 W	told	145	0
 W	via	145	0
 W	whom	145	0
@@ -961,6 +977,7 @@ W	bye	140	0
 W	cast	140	0
 W	chief	140	0
 W	civil	140	0
+W	clipboard	140	0
 W	coast	140	0
 W	comes	140	0
 W	composed	140	0
@@ -981,6 +998,7 @@ W	growth	140	0
 W	hear	140	0
 W	hit	140	0
 W	immediately	140	0
+W	incognito	140	0
 W	intended	140	0
 W	issued	140	0
 W	keep	140	0
@@ -1000,7 +1018,6 @@ W	needed	140	0
 W	offers	140	0
 W	officer	140	0
 W	oil	140	0
-W	please	140	0
 W	pressure	140	0
 W	prior	140	0
 W	probably	140	0
@@ -1394,7 +1411,6 @@ W	matter	136	0
 W	memory	136	0
 W	methods	136	0
 W	mixed	136	0
-W	morning	136	0
 W	mountain	136	0
 W	opposed	136	0
 W	opposition	136	0
@@ -1493,7 +1509,6 @@ W	gift	135	0
 W	guest	135	0
 W	heard	135	0
 W	heavily	135	0
-W	hey	135	0
 W	historic	135	0
 W	hope	135	0
 W	how's	135	0
@@ -1937,7 +1952,6 @@ W	musicians	132	0
 W	negative	132	0
 W	nor	132	0
 W	novels	132	0
-W	okay	132	0
 W	ones	132	0
 W	opera	132	0
 W	otherwise	132	0
@@ -2168,7 +2182,6 @@ W	email	130	0
 W	ensure	130	0
 W	equipped	130	0
 W	etc	130	0
-W	evening	130	0
 W	ex	130	0
 W	exception	130	0
 W	existed	130	0
@@ -3836,7 +3849,6 @@ W	summit	122	0
 W	surprise	122	0
 W	surrender	122	0
 W	sword	122	0
-W	thanks	122	0
 W	theorem	122	0
 W	therapy	122	0
 W	threw	122	0
@@ -4210,7 +4222,6 @@ W	guidance	120	0
 W	happen	120	0
 W	hat	120	0
 W	helicopter	120	0
-W	hello	120	0
 W	honored	120	0
 W	hospitals	120	0
 W	identification	120	0
@@ -4338,9 +4349,7 @@ W	theology	120	0
 W	theoretical	120	0
 W	throw	120	0
 W	thrown	120	0
-W	tomorrow	120	0
 W	ton	120	0
-W	tonight	120	0
 W	totally	120	0
 W	towers	120	0
 W	transformation	120	0
@@ -4680,7 +4689,6 @@ W	continental	118	0
 W	continuously	118	0
 W	controlling	118	0
 W	conversation	118	0
-W	cool	118	0
 W	creatures	118	0
 W	crucial	118	0
 W	dealt	118	0
@@ -4747,7 +4755,6 @@ W	invaded	118	0
 W	invention	118	0
 W	investors	118	0
 W	journalism	118	0
-W	keyboard	118	0
 W	kids	118	0
 W	knocked	118	0
 W	knowing	118	0
@@ -12355,7 +12362,6 @@ W	taxa	100	0
 W	technician	100	0
 W	temperament	100	0
 W	tents	100	0
-W	thank	100	0
 W	theologians	100	0
 W	theorist	100	0
 W	thicker	100	0
@@ -14086,7 +14092,6 @@ W	healed	97	0
 W	heats	97	0
 W	heavenly	97	0
 W	hers	97	0
-W	hi	97	0
 W	high-speed	97	0
 W	hindered	97	0
 W	hitherto	97	0
@@ -22638,7 +22643,6 @@ W	automata	86	0
 W	automaton	86	0
 W	automorphism	86	0
 W	awaits	86	0
-W	awesome	86	0
 W	awoke	86	0
 W	backfired	86	0
 W	backstroke	86	0
@@ -35949,7 +35953,6 @@ W	impatience	75	0
 W	imposter	75	0
 W	incineration	75	0
 W	incinerator	75	0
-W	incognito	75	0
 W	incubates	75	0
 W	indignant	75	0
 W	indisputable	75	0
@@ -39090,7 +39093,6 @@ W	supine	73	0
 W	swampland	73	0
 W	sweeteners	73	0
 W	swimwear	73	0
-W	swipe	73	0
 W	switchboard	73	0
 W	syllogism	73	0
 W	symbolist	73	0
@@ -46747,7 +46749,6 @@ W	clearness	67	0
 W	clefts	67	0
 W	clericalism	67	0
 W	climes	67	0
-W	clipboard	67	0
 W	closeup	67	0
 W	clowning	67	0
 W	clumsily	67	0
@@ -54998,7 +54999,6 @@ W	overcharging	62	0
 W	overdone	62	0
 W	overdriven	62	0
 W	overhunting	62	0
-W	overloads	62	0
 B	how	are	250
 B	are	you	250
 B	you	doing	235

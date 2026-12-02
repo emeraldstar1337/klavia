@@ -1,0 +1,67 @@
+package dev.klavia.engine.dict
+
+import dev.klavia.core.model.KeyboardLanguage
+import dev.klavia.engine.geometry.LayoutGeometry
+
+data class UserWordEntry(
+    val word: String,
+    val frequency: Int,
+    val language: KeyboardLanguage,
+)
+
+interface UserDictionarySource {
+    fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int = 8): List<UserWordEntry>
+    fun lookupExact(word: String, language: KeyboardLanguage): UserWordEntry?
+    fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int = 5): List<String>
+}
+
+object EmptyUserDictionarySource : UserDictionarySource {
+    override fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<UserWordEntry> = emptyList()
+    override fun lookupExact(word: String, language: KeyboardLanguage): UserWordEntry? = null
+    override fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int): List<String> = emptyList()
+}
+
+interface DictionaryRepository {
+    fun dictionaryFor(language: KeyboardLanguage): StaticDictionary?
+    fun geometryFor(language: KeyboardLanguage): LayoutGeometry
+}
+
+data class SuggestionCandidate(
+    val word: String,
+    val score: Double,
+    val isVerbatim: Boolean = false,
+    val isAutoCorrectTarget: Boolean = false,
+)
+
+data class SuggestionResult(
+    val candidates: List<SuggestionCandidate>,
+    val shouldAutoCorrect: Boolean,
+)
+
+interface SuggestionEngine {
+    fun suggest(
+        composing: String,
+        previousWord: String?,
+        language: KeyboardLanguage,
+        allowUserHistory: Boolean,
+        hideOffensive: Boolean,
+        maxResults: Int = 3,
+    ): SuggestionResult
+}
+
+data class GlidePoint(
+    val x: Float,
+    val y: Float,
+)
+
+interface GlideDecoder {
+    fun decode(
+        points: List<GlidePoint>,
+        previousWord: String?,
+        language: KeyboardLanguage,
+        geometry: LayoutGeometry,
+        allowUserHistory: Boolean,
+        hideOffensive: Boolean,
+        maxResults: Int = 3,
+    ): List<SuggestionCandidate>
+}
