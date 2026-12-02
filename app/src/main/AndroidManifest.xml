@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Klavia is 100% offline: android.permission.INTERNET is intentionally absent. -->
+    <application
+        android:allowBackup="false"
+        android:label="Klavia"
+        android:supportsRtl="true" />
+</manifest>
