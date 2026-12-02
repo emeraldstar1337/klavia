@@ -66,9 +66,11 @@ class KeyboardLayoutBuilderTest {
 
         val keyE = layout.rows[0].first { it.label == "е" }
         assertTrue("Expected 'ё' in alternates of 'е'", "ё" in keyE.alternates)
+        assertEquals("ё", keyE.secondaryLabel)
 
         val softSign = layout.rows[2].first { it.label == "ь" }
         assertTrue("Expected 'ъ' in alternates of 'ь'", "ъ" in softSign.alternates)
+        assertEquals("ъ", softSign.secondaryLabel)
 
         assertEquals("1", layout.rows[0][0].secondaryLabel)
         assertEquals("0", layout.rows[0][9].secondaryLabel)

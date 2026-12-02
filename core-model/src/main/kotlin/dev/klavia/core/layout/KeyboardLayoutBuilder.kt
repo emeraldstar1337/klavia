@@ -131,10 +131,16 @@ object KeyboardLayoutBuilder {
             val digitHint = if (!showNumberRow && idx < 10) numberRowChars[idx] else null
             val rawAlts = altMap[ch].orEmpty()
             val alts = rawAlts.map { if (uppercase && it.length == 1 && it[0].isLetter()) it.uppercase() else it }
+            // On Russian 'е', surface 'ё'/'Ё' as the visible key hint even when number row is hidden
+            val visibleHint = if (language == KeyboardLanguage.RU && ch == "е") {
+                alts.firstOrNull { it[0].isLetter() }
+            } else {
+                digitHint ?: alts.firstOrNull { !it[0].isDigit() }
+            }
             KeySpec(
                 id = "letter_${language.code}_$ch",
                 label = shown,
-                secondaryLabel = digitHint ?: alts.firstOrNull { !it[0].isDigit() },
+                secondaryLabel = visibleHint,
                 alternates = alts,
                 action = KeyAction.Character(shown),
                 role = KeyVisualRole.LETTER,

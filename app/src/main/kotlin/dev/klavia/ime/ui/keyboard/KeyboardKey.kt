@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -260,16 +262,47 @@ private fun KeyFaceContent(
                     }
                 }
             } else {
-                // Strictly clean reference keycap: large bold Google Sans centered, no corner clutter
-                Text(
-                    text = key.label,
-                    fontFamily = KlaviaGoogleSans,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (key.role == KeyVisualRole.MODIFIER) 21.sp else letterFontSp,
-                    color = contentColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                val hint = key.secondaryLabel
+                if (!hint.isNullOrEmpty() && key.role == KeyVisualRole.LETTER) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Subtle hint tucked inside the top dome of the tall capsule so rounded edges never clip it
+                        Text(
+                            text = hint,
+                            fontFamily = KlaviaGoogleSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
+                            color = hintColor.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 3.dp),
+                        )
+                        Text(
+                            text = key.label,
+                            fontFamily = KlaviaGoogleSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = letterFontSp,
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(top = 6.dp),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = key.label,
+                        fontFamily = KlaviaGoogleSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (key.role == KeyVisualRole.MODIFIER) 21.sp else letterFontSp,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
