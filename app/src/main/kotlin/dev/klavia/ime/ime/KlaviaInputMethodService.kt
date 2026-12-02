@@ -1,0 +1,352 @@
+package dev.klavia.ime.ime
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.os.Bundle
+import android.os.UserManager
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
+import android.view.inputmethod.InputMethodManager
+import androidx.annotation.RequiresApi
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.klavia.core.model.ActivePanel
+import dev.klavia.core.model.ThemeMode
+import dev.klavia.engine.glide.Shark2GlideDecoder
+import dev.klavia.engine.suggest.KlaviaSuggestionEngine
+import dev.klavia.ime.data.ClipboardItemModel
+import dev.klavia.ime.data.DirectBootStorageGateway
+import dev.klavia.ime.data.KlaviaDatabase
+import dev.klavia.ime.data.PreferencesRepository
+import dev.klavia.ime.data.RoomPersonalStore
+import dev.klavia.ime.settings.SettingsActivity
+import dev.klavia.ime.ui.keyboard.KlaviaKeyboardRoot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+class KlaviaInputMethodService :
+    InputMethodService(),
+    LifecycleOwner,
+    ViewModelStoreOwner,
+    SavedStateRegistryOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val store = ViewModelStore()
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+
+    private lateinit var serviceScope: CoroutineScope
+    private lateinit var prefsRepository: PreferencesRepository
+    private lateinit var storageGateway: DirectBootStorageGateway
+    private lateinit var dictionaryRepository: AssetDictionaryRepository
+    private lateinit var controller: KlaviaInputController
+    private lateinit var hapticController: HapticController
+    private lateinit var inlineAutofillHandler: InlineAutofillHandler
+    private lateinit var clipboardMonitor: ClipboardMonitor
+
+    private val clipboardItemsFlow = MutableStateFlow<List<ClipboardItemModel>>(emptyList())
+    private val recentEmojisFlow = MutableStateFlow<List<String>>(emptyList())
+
+    private var unlockReceiverRegistered = false
+    private val userUnlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                storageGateway.onUserUnlocked()
+                refreshAuxiliaryData()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performAttach()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+
+        serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        prefsRepository = PreferencesRepository(this, serviceScope)
+
+        val userManager = getSystemService(UserManager::class.java)
+        storageGateway = DirectBootStorageGateway(
+            isUserUnlockedProvider = { userManager?.isUserUnlocked != false },
+            storeFactory = { RoomPersonalStore(KlaviaDatabase.create(applicationContext)) },
+        )
+
+        if (!storageGateway.isUnlocked.value) {
+            val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(userUnlockReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(userUnlockReceiver, filter)
+            }
+            unlockReceiverRegistered = true
+        }
+
+        dictionaryRepository = AssetDictionaryRepository(this, serviceScope)
+        val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, storageGateway)
+        val glideDecoder = Shark2GlideDecoder(dictionaryRepository, storageGateway)
+
+        controller = KlaviaInputController(
+            scope = serviceScope,
+            suggestionEngine = suggestionEngine,
+            glideDecoder = glideDecoder,
+            onWordCommitted = { word, prevWord, lang, explicit, policy ->
+                storageGateway.recordCommittedWord(word, prevWord, lang, explicit, policy)
+            },
+            onSwitchSystemIme = { showSystemImePicker() },
+            onLanguageChanged = { newLang ->
+                serviceScope.launch {
+                    prefsRepository.update { it.copy(activeLanguage = newLang) }
+                }
+            },
+        )
+        controller.attachBridge(AndroidInputConnectionBridge { currentInputConnection })
+
+        hapticController = HapticController(this)
+        inlineAutofillHandler = InlineAutofillHandler(this)
+        clipboardMonitor = ClipboardMonitor(
+            context = this,
+            scope = serviceScope,
+            storageGateway = storageGateway,
+            policyProvider = { controller.uiState.value.policy },
+            settingsProvider = { prefsRepository.settings.value },
+            onHistoryUpdated = { refreshAuxiliaryData() },
+        )
+        clipboardMonitor.start()
+
+        serviceScope.launch {
+            prefsRepository.settings.collectLatest { settings ->
+                controller.updateSettings(settings)
+            }
+        }
+    }
+
+    override fun onCreateInputView(): View {
+        val composeView = ComposeView(this).apply {
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KlaviaInputMethodService.lifecycle),
+            )
+            setContent {
+                val uiState by controller.uiState.collectAsState()
+                val settings by prefsRepository.settings.collectAsState()
+                val inlineViews by inlineAutofillHandler.inlineViews.collectAsState()
+                val clipboardItems by clipboardItemsFlow.collectAsState()
+                val recentEmojis by recentEmojisFlow.collectAsState()
+                val isUnlocked by storageGateway.isUnlocked.collectAsState()
+
+                KlaviaKeyboardRoot(
+                    uiState = uiState,
+                    settings = settings,
+                    inlineAutofillViews = inlineViews,
+                    clipboardItems = clipboardItems,
+                    recentEmojis = recentEmojis,
+                    isDirectBootLocked = !isUnlocked,
+                    onKeyTap = { action ->
+                        inlineAutofillHandler.clear()
+                        controller.onKeyTap(action)
+                    },
+                    onLongPressAlternate = { alt ->
+                        inlineAutofillHandler.clear()
+                        controller.onLongPressAlternate(alt)
+                    },
+                    onGlobeLongPress = { showSystemImePicker() },
+                    onGlideComplete = { pts, geo ->
+                        inlineAutofillHandler.clear()
+                        controller.onGlideComplete(pts, geo)
+                    },
+                    onSpacebarCursorMove = { steps -> controller.onSpacebarCursorMove(steps) },
+                    onBackspaceSwipeDeleteWord = { controller.onBackspaceSwipeDeleteWord() },
+                    onRestoreDeletedWords = { controller.onRestoreDeletedWords() },
+                    onSuggestionTap = { candidate -> controller.onSuggestionTap(candidate) },
+                    onToggleToolbar = { controller.onToggleToolbarExpanded() },
+                    onOpenPanel = { panel ->
+                        controller.onSetActivePanel(panel)
+                        if (panel == ActivePanel.CLIPBOARD || panel == ActivePanel.EMOJI) {
+                            refreshAuxiliaryData()
+                        }
+                    },
+                    onToggleIncognito = {
+                        controller.onToggleIncognito()
+                        refreshAuxiliaryData()
+                    },
+                    onEmojiSelected = { emoji ->
+                        controller.onCommitDirectText(emoji)
+                        serviceScope.launch {
+                            storageGateway.recordRecentEmoji(emoji, controller.uiState.value.policy)
+                            refreshAuxiliaryData()
+                        }
+                    },
+                    onClipboardPaste = { text ->
+                        controller.onCommitDirectText(text)
+                        controller.onSetActivePanel(ActivePanel.KEYBOARD)
+                    },
+                    onClipboardTogglePin = { id ->
+                        serviceScope.launch {
+                            storageGateway.togglePinClipboardItem(id)
+                            refreshAuxiliaryData()
+                        }
+                    },
+                    onClipboardDelete = { id ->
+                        serviceScope.launch {
+                            storageGateway.deleteClipboardItem(id)
+                            refreshAuxiliaryData()
+                        }
+                    },
+                    onClipboardClearUnpinned = {
+                        serviceScope.launch {
+                            storageGateway.clearUnpinnedClipboard()
+                            refreshAuxiliaryData()
+                        }
+                    },
+                    onToggleDynamicColor = { enabled ->
+                        serviceScope.launch { prefsRepository.update { it.copy(useDynamicColor = enabled) } }
+                    },
+                    onSelectPalette = { palette ->
+                        serviceScope.launch { prefsRepository.update { it.copy(palette = palette) } }
+                    },
+                    onSelectThemeMode = { mode ->
+                        serviceScope.launch { prefsRepository.update { it.copy(themeMode = mode) } }
+                    },
+                    onToggleBorders = { borders ->
+                        serviceScope.launch { prefsRepository.update { it.copy(showKeyBorders = borders) } }
+                    },
+                    onOpenSettings = { openSettingsApp() },
+                    onHapticTick = { strong ->
+                        val s = prefsRepository.settings.value
+                        hapticController.performKeyFeedback(s.hapticStrength, s.soundOnKeypress, strong)
+                    },
+                )
+            }
+        }
+
+        bindViewTreeOwners(composeView)
+        return composeView
+    }
+
+    private fun bindViewTreeOwners(root: View) {
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+        root.setViewTreeLifecycleOwner(this)
+        root.setViewTreeViewModelStoreOwner(this)
+        root.setViewTreeSavedStateRegistryOwner(this)
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        inlineAutofillHandler.clear()
+        val info = attribute ?: return
+        controller.onStartInput(info.inputType, info.imeOptions)
+        refreshAuxiliaryData()
+    }
+
+    override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(editorInfo, restarting)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        window?.window?.decorView?.let { decor ->
+            decor.setViewTreeLifecycleOwner(this)
+            decor.setViewTreeViewModelStoreOwner(this)
+            decor.setViewTreeSavedStateRegistryOwner(this)
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        inlineAutofillHandler.clear()
+        controller.onFinishInput()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest {
+        val settings = prefsRepository.settings.value
+        val darkTheme = when (settings.themeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM ->
+                (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        return inlineAutofillHandler.createRequest(
+            palette = settings.palette,
+            useDynamicColor = settings.useDynamicColor,
+            darkTheme = darkTheme,
+            incognito = controller.uiState.value.policy.useIncognitoTheme,
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        return inlineAutofillHandler.onResponse(response, mainExecutor)
+    }
+
+    override fun onDestroy() {
+        clipboardMonitor.stop()
+        if (unlockReceiverRegistered) {
+            runCatching { unregisterReceiver(userUnlockReceiver) }
+            unlockReceiverRegistered = false
+        }
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        store.clear()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun refreshAuxiliaryData() {
+        serviceScope.launch {
+            val policy = controller.uiState.value.policy
+            val retention = prefsRepository.settings.value.clipboardRetentionHours
+            clipboardItemsFlow.value = storageGateway.getClipboardItems(policy, retentionHours = retention)
+            recentEmojisFlow.value = storageGateway.getRecentEmojis(policy)
+        }
+    }
+
+    private fun showSystemImePicker() {
+        val imm = getSystemService(InputMethodManager::class.java)
+        imm?.showInputMethodPicker()
+    }
+
+    private fun openSettingsApp() {
+        val intent = Intent(this, SettingsActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+        requestHideSelf(0)
+    }
+}

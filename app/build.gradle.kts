@@ -54,16 +54,16 @@ android {
     )
 }
 
+val dictCompilerClasspath by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
 val generatedDictsRoot = layout.buildDirectory.dir("generated/klaviaAssets")
 val compileDictionaries by tasks.registering(JavaExec::class) {
     group = "klavia"
     description = "Compiles Apache-2.0 RU/EN plain-text corpora into binary .kdict assets."
-    val compilerProject = project(":dict-compiler")
-    dependsOn(compilerProject.tasks.named("classes"))
-    classpath = compilerProject.files(
-        compilerProject.layout.buildDirectory.dir("classes/kotlin/main"),
-        compilerProject.configurations.named("runtimeClasspath"),
-    )
+    classpath = dictCompilerClasspath
     mainClass.set("dev.klavia.dictcompiler.MainKt")
     val corporaDir = rootProject.file("dict-compiler/corpora")
     inputs.dir(corporaDir)
@@ -82,6 +82,7 @@ tasks.matching {
 }
 
 dependencies {
+    dictCompilerClasspath(project(":dict-compiler"))
     implementation(project(":core-model"))
     implementation(project(":engine"))
 
