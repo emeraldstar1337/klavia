@@ -37,6 +37,7 @@ import dev.klavia.core.model.KlaviaSettings
 import dev.klavia.core.model.PrivacyMode
 import dev.klavia.engine.dict.GlidePoint
 import dev.klavia.engine.dict.SuggestionCandidate
+import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.data.ClipboardItemModel
 import dev.klavia.ime.ime.KeyboardUiState
@@ -58,7 +59,7 @@ fun KlaviaKeyboardRoot(
     recentEmojis: List<String>,
     emojiPack: Noto3dEmojiPack?,
     isDirectBootLocked: Boolean,
-    onKeyTap: (KeyAction) -> Unit,
+    onKeyTap: (KeyAction, TypedTouchPoint?) -> Unit,
     onLongPressAlternate: (String) -> Unit,
     onGlobeLongPress: () -> Unit,
     onGlideComplete: (List<GlidePoint>, LayoutGeometry) -> Unit,
@@ -213,7 +214,7 @@ fun KlaviaKeyboardRoot(
                                         recentEmojis = recentEmojis,
                                         isIncognito = uiState.policy.mode != PrivacyMode.NORMAL,
                                         onEmojiSelected = onEmojiSelected,
-                                        onBackspace = { onKeyTap(KeyAction.Backspace) },
+                                        onBackspace = { onKeyTap(KeyAction.Backspace, null) },
                                         onBackToKeyboard = { onOpenPanel(ActivePanel.KEYBOARD) },
                                     )
                                 }

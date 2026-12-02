@@ -11,6 +11,7 @@ import dev.klavia.dictcompiler.KdictCompiler
 import dev.klavia.engine.dict.DictionaryRepository
 import dev.klavia.engine.dict.KdictReader
 import dev.klavia.engine.dict.StaticDictionary
+import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.dict.UserDictionarySource
 import dev.klavia.engine.dict.UserWordEntry
 import dev.klavia.engine.geometry.LayoutGeometry
@@ -223,9 +224,15 @@ class KlaviaSuggestionEngineTest {
         assertTrue("Expected 'творчество' completion for 'творче', got ${tvorche.candidates}", tvorche.candidates.any { it.word.startsWith("творчеств") })
         assertFalse("Prefix 'творче' must NOT auto-correct on Space: ${tvorche.candidates}", tvorche.shouldAutoCorrect)
 
-        // Adjacent 2-char typo 'пр' (р next to о) legitimately offers 'по' (NOT 'привет'/'программа')
+        // 'пр' (abbreviation in corpus) stays verbatim without hijacking and suggests 'при'/'про'
         val pr = engine.suggest("пр", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
-        assertEquals("Expected adjacent typo 'по' for 'пр', got ${pr.candidates}", "по", pr.candidates.first().word)
+        assertFalse("Abbreviation 'пр' must NOT auto-correct on Space: ${pr.candidates}", pr.shouldAutoCorrect)
+        assertTrue("Expected 'при' or 'про' for 'пр', got ${pr.candidates}", pr.candidates.any { it.word == "при" || it.word == "про" })
+
+        // Adjacent horizontal 2-char typo 'пл' (л next to о on ЙЦУКЕН) auto-corrects to 'по'
+        val pl = engine.suggest("пл", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected adjacent typo 'по' for 'пл', got ${pl.candidates}", "по", pl.candidates.first().word)
+        assertTrue(pl.shouldAutoCorrect)
 
         // English adjacent/transposition typos & prefix non-hijacking
         val tge = engine.suggest("tge", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
@@ -280,5 +287,76 @@ class KlaviaSuggestionEngineTest {
                 res.shouldAutoCorrect,
             )
         }
+    }
+
+    @Test
+    fun spatialTouchCoordinatesDisambiguateEdgeSlipsAndSplitsMissedSpacesAndRealTypos() {
+        val engine = buildEngine()
+
+        // Real user phone typos: днлай -> делай, оптимизщированно -> оптимизированно
+        val dnlay = engine.suggest("днлай", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'делай' for 'днлай', got ${dnlay.candidates}", "делай", dnlay.candidates.first().word)
+        assertTrue(dnlay.shouldAutoCorrect)
+
+        val opti = engine.suggest("оптимизщированно", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'оптимизированно', got ${opti.candidates}", "оптимизированно", opti.candidates.first().word)
+        assertTrue(opti.shouldAutoCorrect)
+
+        // True 2D finger touch-coordinate spatial disambiguation on "иы":
+        // 'и' sits between 'м' (left) and 'т' (right) on ЙЦУКЕН.
+        val iCenter = ruGeo.keyCenter('и')!!
+        val mCenter = ruGeo.keyCenter('м')!!
+        val tCenter = ruGeo.keyCenter('т')!!
+        val yCenter = ruGeo.keyCenter('ы')!!
+
+        // Thumb lands on LEFT edge of 'и' (leaning 45% toward 'м') -> predicts "мы"!
+        val leftEdgeOfI = TypedTouchPoint(
+            x = iCenter.x + (mCenter.x - iCenter.x) * 0.45f,
+            y = iCenter.y,
+        )
+        val yTouch = TypedTouchPoint(yCenter.x, yCenter.y)
+        val iyTowardM = engine.suggest(
+            composing = "иы",
+            previousWord = null,
+            language = KeyboardLanguage.RU,
+            allowUserHistory = false,
+            hideOffensive = true,
+            touchPoints = listOf(leftEdgeOfI, yTouch),
+        )
+        assertEquals("Left-edge tap on 'и' should resolve 'иы' to 'мы', got ${iyTowardM.candidates}", "мы", iyTowardM.candidates.first().word)
+        assertTrue(iyTowardM.shouldAutoCorrect)
+
+        // Thumb lands on RIGHT edge of 'и' (leaning 45% toward 'т') -> predicts "ты"!
+        val rightEdgeOfI = TypedTouchPoint(
+            x = iCenter.x + (tCenter.x - iCenter.x) * 0.45f,
+            y = iCenter.y,
+        )
+        val iyTowardT = engine.suggest(
+            composing = "иы",
+            previousWord = null,
+            language = KeyboardLanguage.RU,
+            allowUserHistory = false,
+            hideOffensive = true,
+            touchPoints = listOf(rightEdgeOfI, yTouch),
+        )
+        assertEquals("Right-edge tap on 'и' should resolve 'иы' to 'ты', got ${iyTowardT.candidates}", "ты", iyTowardT.candidates.first().word)
+        assertTrue(iyTowardT.shouldAutoCorrect)
+
+        // AOSP-style missed-space word splitting (RU + EN)
+        val privetKak = engine.suggest("приветкак", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'привет как', got ${privetKak.candidates}", "привет как", privetKak.candidates.first().word)
+        assertTrue(privetKak.shouldAutoCorrect)
+
+        val chtoTy = engine.suggest("чтоты", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'что ты', got ${chtoTy.candidates}", "что ты", chtoTy.candidates.first().word)
+        assertTrue(chtoTy.shouldAutoCorrect)
+
+        val howAre = engine.suggest("howare", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'how are', got ${howAre.candidates}", "how are", howAre.candidates.first().word)
+        assertTrue(howAre.shouldAutoCorrect)
+
+        // Large CSR bigram graph works across 40,000+ RU/EN pairs
+        assertTrue("Expected rich RU bigram graph (>30k), got ${ruDict.bigramCount}", ruDict.bigramCount >= 30_000)
+        assertTrue("Expected rich EN bigram graph (>30k), got ${enDict.bigramCount}", enDict.bigramCount >= 30_000)
     }
 }

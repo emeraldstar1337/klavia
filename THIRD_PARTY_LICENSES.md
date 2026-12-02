@@ -1,10 +1,26 @@
 # Third-Party Licenses & Data Provenance
 
+## T9 / Prediction Engine Architecture & Attribution
+- **Android Open Source Project (AOSP) LatinIME**
+  - Source: `https://android.googlesource.com/platform/packages/inputmethods/LatinIME/`
+  - License: Apache License 2.0
+  - Usage: Klavia's pure-Kotlin `:engine` adapts spatial 2D touch-coordinate proximity weighting (`ProximityInfo`-inspired), missed-space word splitting, and base RU/EN dictionaries from AOSP LatinIME.
+- **SymSpell (`wolfgarbe/SymSpell`)**
+  - Source: `https://github.com/wolfgarbe/SymSpell`
+  - License: MIT License
+  - Usage: SymSpell delete-1 candidate retrieval technique and English bigram frequency data (`frequency_bigramdictionary_en_243_342.txt`).
+
 ## Built-in Language Corpora (`dict-compiler/corpora/`)
 - **Android Open Source Project (AOSP) LatinIME Dictionaries** (`ru_wordlist.combined.gz`, `en_US_wordlist.combined.gz`)
   - Source: `https://android.googlesource.com/platform/packages/inputmethods/LatinIME/+/refs/heads/main/dictionaries/`
   - License: Apache License 2.0
-  - Usage: Normalized and pruned into plain-text UTF-8 corpora (`ru_corpus.txt`, `en_corpus.txt`) and compiled reproducibly at build time by `:dict-compiler` into binary `.kdict` assets.
+- **Leipzig Corpora Collection / Helium314 `aosp-dictionaries`** (`main_ru__experimental.combined`, `main_en_US__experimental.combined`)
+  - Source: `https://codeberg.org/Helium314/aosp-dictionaries` (derived from `https://wortschatz.uni-leipzig.de/en/download/`)
+  - License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  - Usage: Expanded RU/EN vocabulary and 40,000+ next-word bigram pairs compiled into flat CSR binary `.kdict` assets at build time.
+- **SymSpell English Bigrams** (`frequency_bigramdictionary_en_243_342.txt`)
+  - Source: `https://github.com/wolfgarbe/SymSpell`
+  - License: MIT License
 
 ## Fonts & Emoji Artwork
 - **Google Sans** (`app/src/main/res/font/google_sans.ttf`)

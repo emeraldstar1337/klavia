@@ -4,6 +4,7 @@ import dev.klavia.core.model.KeyAction
 import dev.klavia.core.model.KeyVisualRole
 import dev.klavia.core.model.KeyboardLayout
 import dev.klavia.engine.dict.GlidePoint
+import dev.klavia.engine.dict.TypedTouchPoint
 import kotlin.math.hypot
 
 class LayoutGeometry(
@@ -41,6 +42,17 @@ class LayoutGeometry(
         val pb = keyCenter(b) ?: return 3.0f
         val dx = (pa.x - pb.x) / averageKeyWidth
         val dy = ((pa.y - pb.y) / averageRowHeight) * 1.65f
+        return hypot(dx, dy)
+    }
+
+    /**
+     * Physical thumb distance in key-width units from an actual finger tap point (x, y)
+     * to the center of [targetChar]'s key (AOSP ProximityInfo-inspired 2D spatial model).
+     */
+    fun touchDistanceToKey(point: TypedTouchPoint, targetChar: Char): Float {
+        val center = keyCenter(targetChar) ?: return 3.0f
+        val dx = (point.x - center.x) / averageKeyWidth
+        val dy = ((point.y - center.y) / averageRowHeight) * 1.65f
         return hypot(dx, dy)
     }
 

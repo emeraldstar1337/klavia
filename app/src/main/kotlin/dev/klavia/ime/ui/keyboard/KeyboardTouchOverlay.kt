@@ -52,6 +52,7 @@ import dev.klavia.core.model.KeyboardLayer
 import dev.klavia.core.model.KeyboardLayout
 import dev.klavia.core.model.ShiftState
 import dev.klavia.engine.dict.GlidePoint
+import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
 import kotlinx.coroutines.Job
@@ -157,7 +158,7 @@ fun KeyboardGridWithGestures(
     showGlideTrail: Boolean,
     spacebarCursorEnabled: Boolean,
     backspaceSwipeEnabled: Boolean,
-    onKeyTap: (KeyAction) -> Unit,
+    onKeyTap: (KeyAction, TypedTouchPoint?) -> Unit,
     onLongPressAlternate: (String) -> Unit,
     onGlobeLongPress: () -> Unit,
     onGlideComplete: (List<GlidePoint>, LayoutGeometry) -> Unit,
@@ -219,6 +220,11 @@ fun KeyboardGridWithGestures(
             x = (pos.x / w).coerceIn(0f, 1f),
             y = ((pos.y - minY) / h).coerceIn(0f, 1f),
         )
+    }
+
+    fun toNormalizedTouchPoint(pos: Offset): TypedTouchPoint {
+        val gp = toNormalizedGlidePoint(pos)
+        return TypedTouchPoint(gp.x, gp.y)
     }
 
     val rowGap = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) 8.dp else 7.dp
@@ -285,7 +291,7 @@ fun KeyboardGridWithGestures(
                                                         prevBox.key.role == KeyVisualRole.MODIFIER)
                                                 ) {
                                                     cancelTimers()
-                                                    latestOnKeyTap(prevBox.key.action)
+                                                    latestOnKeyTap(prevBox.key.action, toNormalizedTouchPoint(startPos))
                                                     pressedKeyIds.remove(primaryPointerId)
                                                 }
                                             }
@@ -308,7 +314,7 @@ fun KeyboardGridWithGestures(
                                                     repeatBackspaceJob = pointerScope.launch {
                                                         delay(360L)
                                                         while (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                            latestOnKeyTap(KeyAction.Backspace)
+                                                            latestOnKeyTap(KeyAction.Backspace, null)
                                                             latestOnHapticTick(false)
                                                             delay(65L)
                                                         }
@@ -444,7 +450,12 @@ fun KeyboardGridWithGestures(
                                             when (activeMode) {
                                                 GestureMode.TAP -> {
                                                     if (sb != null) {
-                                                        latestOnKeyTap(sb.key.action)
+                                                        val tp = if (sb.key.role == KeyVisualRole.LETTER) {
+                                                            toNormalizedTouchPoint(pos)
+                                                        } else {
+                                                            null
+                                                        }
+                                                        latestOnKeyTap(sb.key.action, tp)
                                                     }
                                                 }
                                                 GestureMode.LONG_PRESS_POPUP -> {

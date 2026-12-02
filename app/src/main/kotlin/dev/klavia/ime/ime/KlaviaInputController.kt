@@ -21,6 +21,7 @@ import dev.klavia.engine.dict.GlideDecoder
 import dev.klavia.engine.dict.GlidePoint
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.engine.dict.SuggestionEngine
+import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +85,8 @@ class KlaviaInputController(
     private var lastGlidedWord: GlidedWordRecord? = null
     // Purely in-memory per-session reject set (cleared on finishInput; zero disk persistence)
     private val sessionIgnoredWords = HashSet<String>()
+    // Parallel normalized touch points (x, y) for each character in composingWord (AOSP spatial model)
+    private val composingTouches = ArrayList<TypedTouchPoint?>(24)
 
     private data class AutoCorrectionRecord(
         val original: String,
@@ -140,6 +143,7 @@ class KlaviaInputController(
         currentAutofillHints = autofillHints
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
 
         val manualIncog = _uiState.value.manualIncognito
         val resolved = InputPolicyResolver.resolve(
@@ -186,6 +190,7 @@ class KlaviaInputController(
         bridge?.finishComposingText()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
         sessionIgnoredWords.clear()
         currentInputType = 0
         currentImeOptions = 0
@@ -243,6 +248,7 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
         bridge?.commitText(text, 1)
         refreshInlineMath()
     }
@@ -256,6 +262,7 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
 
         if (match.endsWithEquals) {
             ic.commitText(match.result, 1)
@@ -273,9 +280,13 @@ class KlaviaInputController(
         _uiState.update { it.copy(inlineMath = null) }
     }
 
-    fun onKeyTap(action: KeyAction, nowMs: Long = System.currentTimeMillis()) {
+    fun onKeyTap(
+        action: KeyAction,
+        nowMs: Long = System.currentTimeMillis(),
+        touchPoint: TypedTouchPoint? = null,
+    ) {
         when (action) {
-            is KeyAction.Character -> handleCharacterTap(action.text)
+            is KeyAction.Character -> handleCharacterTap(action.text, touchPoint)
             KeyAction.Space -> handleSpaceTap(nowMs)
             KeyAction.Backspace -> handleBackspaceTap()
             KeyAction.Shift -> handleShiftTap(nowMs)
@@ -286,7 +297,7 @@ class KlaviaInputController(
     }
 
     fun onLongPressAlternate(text: String) {
-        handleCharacterTap(text)
+        handleCharacterTap(text, touchPoint = null)
     }
 
     fun onSuggestionTap(candidate: SuggestionCandidate) {
@@ -385,6 +396,7 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
         bridge?.moveCursorBy(deltaChars)
     }
 
@@ -394,6 +406,7 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
 
         val before = ic.getTextBeforeCursor(64)
         if (before.isEmpty()) return
@@ -414,7 +427,7 @@ class KlaviaInputController(
         refreshInlineMath()
     }
 
-    private fun handleCharacterTap(text: String) {
+    private fun handleCharacterTap(text: String, touchPoint: TypedTouchPoint? = null) {
         val ic = bridge ?: return
         val state = _uiState.value
         lastAutoCorrection = null
@@ -423,6 +436,7 @@ class KlaviaInputController(
         val isWordChar = text.length == 1 && (text[0].isLetter() || (text[0] == '\'' && state.composingWord.isNotEmpty()))
         if (isWordChar && state.policy.allowSuggestions && state.layer == KeyboardLayer.LETTERS) {
             val nextComposing = state.composingWord + text
+            composingTouches.add(touchPoint)
             ic.setComposingText(nextComposing, 1)
             val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
             _uiState.update {
@@ -453,6 +467,7 @@ class KlaviaInputController(
                 state.shiftState == ShiftState.ONCE -> ShiftState.OFF
                 else -> computeAutoCapShift(state.layer)
             }
+            composingTouches.clear()
             _uiState.update {
                 it.copy(
                     composingWord = "",
@@ -515,6 +530,7 @@ class KlaviaInputController(
             computeAutoCapShift(nextLayer)
         }
 
+        composingTouches.clear()
         _uiState.update {
             it.copy(
                 composingWord = "",
@@ -575,7 +591,11 @@ class KlaviaInputController(
         // 3. Delete last code point from composing word
         if (state.composingWord.isNotEmpty()) {
             val trimmed = removeLastCodePoint(state.composingWord)
+            if (composingTouches.isNotEmpty()) {
+                composingTouches.removeAt(composingTouches.lastIndex)
+            }
             if (trimmed.isEmpty()) {
+                composingTouches.clear()
                 ic.commitText("", 1)
             } else {
                 ic.setComposingText(trimmed, 1)
@@ -670,12 +690,14 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        composingTouches.clear()
         bridge?.performEditorAction(actionType)
         _uiState.update { it.copy(composingWord = "", suggestions = emptyList(), inlineMath = null) }
     }
 
     private fun commitComposingVerbatim() {
         val state = _uiState.value
+        composingTouches.clear()
         if (state.composingWord.isNotEmpty()) {
             bridge?.finishComposingText()
             _uiState.update { it.copy(composingWord = "", shouldAutoCorrect = false) }
@@ -713,6 +735,7 @@ class KlaviaInputController(
             allowUserHistory = false,
             hideOffensive = settings.hideOffensiveWords,
             maxResults = 3,
+            touchPoints = if (composing.isNotEmpty()) composingTouches.toList() else emptyList(),
         )
         val ignoredInSession = composing.isNotEmpty() && sessionIgnoredWords.contains(composing.lowercase())
         val effectiveCandidates = if (ignoredInSession) {

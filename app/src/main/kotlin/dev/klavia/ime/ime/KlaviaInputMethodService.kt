@@ -169,9 +169,9 @@ class KlaviaInputMethodService :
                     recentEmojis = recentEmojis,
                     emojiPack = emojiPack,
                     isDirectBootLocked = !isUnlocked,
-                    onKeyTap = { action ->
+                    onKeyTap = { action, touchPoint ->
                         inlineAutofillHandler.clear()
-                        controller.onKeyTap(action)
+                        controller.onKeyTap(action, touchPoint = touchPoint)
                     },
                     onLongPressAlternate = { alt ->
                         inlineAutofillHandler.clear()

@@ -66,8 +66,8 @@ class Shark2GlideDecoder(
 
         val bigramMap = HashMap<Int, Int>()
         if (!previousWord.isNullOrBlank()) {
-            for (edge in dict.bigramsAfter(previousWord)) {
-                bigramMap[edge.nextWordId] = edge.weight
+            dict.forEachBigramAfter(previousWord) { nextId, weight ->
+                bigramMap[nextId] = weight
             }
         }
 

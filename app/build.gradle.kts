@@ -12,8 +12,8 @@ android {
         applicationId = "dev.klavia.ime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.0-alpha04"
+        versionCode = 5
+        versionName = "1.0.0-alpha05"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

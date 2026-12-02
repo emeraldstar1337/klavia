@@ -38,6 +38,11 @@ data class SuggestionResult(
     val shouldAutoCorrect: Boolean,
 )
 
+data class TypedTouchPoint(
+    val x: Float,
+    val y: Float,
+)
+
 interface SuggestionEngine {
     fun suggest(
         composing: String,
@@ -46,6 +51,7 @@ interface SuggestionEngine {
         allowUserHistory: Boolean,
         hideOffensive: Boolean,
         maxResults: Int = 3,
+        touchPoints: List<TypedTouchPoint?> = emptyList(),
     ): SuggestionResult
 }
 

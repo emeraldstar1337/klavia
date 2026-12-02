@@ -16,6 +16,7 @@ import dev.klavia.engine.dict.GlidePoint
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.engine.dict.SuggestionEngine
 import dev.klavia.engine.dict.SuggestionResult
+import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -101,6 +102,7 @@ class KlaviaInputControllerTest {
             allowUserHistory: Boolean,
             hideOffensive: Boolean,
             maxResults: Int,
+            touchPoints: List<TypedTouchPoint?>,
         ): SuggestionResult {
             if (composing == "привнт") {
                 return SuggestionResult(

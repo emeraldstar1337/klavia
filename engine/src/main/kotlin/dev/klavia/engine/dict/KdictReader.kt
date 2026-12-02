@@ -14,9 +14,12 @@ class StaticDictionary(
     val words: Array<String>,
     val frequencies: ByteArray,
     val flags: ByteArray,
-    val bigrams: Map<Int, List<BigramEdge>>,
+    @PublishedApi internal val bigramOffsets: IntArray,
+    @PublishedApi internal val bigramTargets: IntArray,
+    @PublishedApi internal val bigramWeights: ByteArray,
 ) {
     val size: Int get() = words.size
+    val bigramCount: Int get() = bigramTargets.size
 
     val lowerWords: Array<String> = Array(words.size) { words[it].lowercase() }
     val foldedWords: Array<String> = Array(words.size) { foldText(lowerWords[it]) }
@@ -44,10 +47,9 @@ class StaticDictionary(
         .sortedBy { foldedWords[it] }
         .toIntArray()
 
-    // Precomputed top-24 highest-frequency word IDs for 1-char & 2-char prefixes (O(1) lookup, ~100 KB)
+    // Precomputed top-24 highest-frequency word IDs for 1-char & 2-char prefixes (O(1) lookup)
     private val shortPrefixTopIds: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val buckets = HashMap<String, MutableList<Int>>(1024)
-        // Words in .kdict are already ordered by descending frequency, so first 24 per prefix are the top-24
         for (id in foldedWords.indices) {
             val w = foldedWords[id]
             if (w.isEmpty()) continue
@@ -65,14 +67,14 @@ class StaticDictionary(
         compact
     }
 
-    // Lazy SymSpell delete-1 index over top 20,000 most frequent words (lean RAM, pre-warmed on Dispatchers.IO)
+    // Lazy SymSpell delete-1 index over top 36,000 most frequent words (pre-warmed on Dispatchers.IO)
     private val delete1Index: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val limit = minOf(words.size, 20_000)
+        val limit = minOf(words.size, 36_000)
         val buckets = HashMap<String, MutableList<Int>>(limit * 4)
         for (id in 0 until limit) {
             val w = foldedWords[id]
             val len = w.length
-            if (len < 2 || len > 18) continue
+            if (len < 2 || len > 20) continue
             val sb = StringBuilder(len - 1)
             for (skip in 0 until len) {
                 sb.setLength(0)
@@ -113,11 +115,47 @@ class StaticDictionary(
 
     fun delete1Matches(deletedKey: String): IntArray = delete1Index[deletedKey] ?: IntArray(0)
 
+    /** Zero-allocation CSR lookup of bigram weight (0 if absent, 1..255 if present). */
+    fun bigramWeight(prevWordId: Int, nextWordId: Int): Int {
+        if (prevWordId < 0 || prevWordId >= words.size) return 0
+        val start = bigramOffsets[prevWordId]
+        val end = bigramOffsets[prevWordId + 1]
+        for (i in start until end) {
+            if (bigramTargets[i] == nextWordId) {
+                return bigramWeights[i].toInt() and 0xFF
+            }
+        }
+        return 0
+    }
+
+    /** Zero-allocation CSR iteration over outgoing bigrams sorted by descending weight. */
+    inline fun forEachBigramAfter(prevWord: String, action: (nextWordId: Int, weight: Int) -> Unit) {
+        val prevId = resolveWordId(prevWord)
+        if (prevId < 0) return
+        val start = bigramOffsets[prevId]
+        val end = bigramOffsets[prevId + 1]
+        for (i in start until end) {
+            action(bigramTargets[i], bigramWeights[i].toInt() and 0xFF)
+        }
+    }
+
+    fun resolveWordId(word: String): Int {
+        val low = word.lowercase()
+        exactIndex[low]?.let { return it }
+        return foldedIndex[foldText(low)]?.firstOrNull() ?: -1
+    }
+
     fun bigramsAfter(prevWord: String): List<BigramEdge> {
-        val id = exactIndex[prevWord.lowercase()]
-            ?: foldedIndex[foldText(prevWord.lowercase())]?.firstOrNull()
-            ?: return emptyList()
-        return bigrams[id].orEmpty()
+        val prevId = resolveWordId(prevWord)
+        if (prevId < 0) return emptyList()
+        val start = bigramOffsets[prevId]
+        val end = bigramOffsets[prevId + 1]
+        if (start >= end) return emptyList()
+        val list = ArrayList<BigramEdge>(end - start)
+        for (i in start until end) {
+            list.add(BigramEdge(bigramTargets[i], bigramWeights[i].toInt() and 0xFF))
+        }
+        return list
     }
 
     fun prefixMatches(prefix: String, maxCandidates: Int = 24): IntArray {
@@ -145,7 +183,6 @@ class StaticDictionary(
             if (foldedWords[sortedIdsByFolded[mid]] <= upperBound) endLo = mid + 1 else endHi = mid
         }
 
-        // Words in .kdict are sorted by descending frequency -> smallest word ID = highest frequency
         val best = IntArray(maxCandidates) { Int.MAX_VALUE }
         var filled = 0
         var maxInBest = Int.MAX_VALUE
@@ -180,7 +217,7 @@ class StaticDictionary(
         }
 
         val result = best.copyOf(filled)
-        result.sort() // ascending ID == descending frequency
+        result.sort()
         return result
     }
 
@@ -196,7 +233,7 @@ object KdictReader {
     const val FLAG_OFFENSIVE = 1
 
     fun read(input: InputStream): StaticDictionary {
-        DataInputStream(BufferedInputStream(input)).use { dis ->
+        DataInputStream(BufferedInputStream(input, 32 * 1024)).use { dis ->
             val magic = dis.readInt()
             require(magic == MAGIC) { "Invalid .kdict magic: 0x${magic.toString(16)}" }
             val version = dis.readShort().toInt()
@@ -215,14 +252,44 @@ object KdictReader {
             }
 
             val bigramCount = dis.readInt()
-            val bigramMap = HashMap<Int, MutableList<BigramEdge>>()
+            require(bigramCount in 0..2_000_000) { "Unreasonable bigram count: $bigramCount" }
+
+            // Read into flat CSR primitive arrays (zero boxed HashMap/BigramEdge allocations!)
+            val rawPrev = IntArray(bigramCount)
+            val rawNext = IntArray(bigramCount)
+            val rawWeight = ByteArray(bigramCount)
+            val counts = IntArray(wordCount)
+            var validCount = 0
+
             for (i in 0 until bigramCount) {
-                val prevId = dis.readInt()
-                val nextId = dis.readInt()
-                val weight = dis.readUnsignedByte()
-                if (prevId in 0 until wordCount && nextId in 0 until wordCount) {
-                    bigramMap.getOrPut(prevId) { ArrayList(3) }.add(BigramEdge(nextId, weight))
+                val p = dis.readInt()
+                val n = dis.readInt()
+                val w = dis.readByte()
+                if (p in 0 until wordCount && n in 0 until wordCount) {
+                    rawPrev[validCount] = p
+                    rawNext[validCount] = n
+                    rawWeight[validCount] = w
+                    counts[p]++
+                    validCount++
                 }
+            }
+
+            val offsets = IntArray(wordCount + 1)
+            var running = 0
+            for (i in 0 until wordCount) {
+                offsets[i] = running
+                running += counts[i]
+            }
+            offsets[wordCount] = running
+
+            val writePos = offsets.copyOf(wordCount)
+            val targets = IntArray(validCount)
+            val weights = ByteArray(validCount)
+            for (i in 0 until validCount) {
+                val p = rawPrev[i]
+                val idx = writePos[p]++
+                targets[idx] = rawNext[i]
+                weights[idx] = rawWeight[i]
             }
 
             return StaticDictionary(
@@ -230,7 +297,9 @@ object KdictReader {
                 words = words,
                 frequencies = freqs,
                 flags = flags,
-                bigrams = bigramMap,
+                bigramOffsets = offsets,
+                bigramTargets = targets,
+                bigramWeights = weights,
             )
         }
     }
