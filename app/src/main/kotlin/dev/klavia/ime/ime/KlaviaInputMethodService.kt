@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Bundle
-import android.os.UserManager
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsRequest
@@ -32,6 +31,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.klavia.core.model.ActivePanel
 import dev.klavia.core.model.ThemeMode
+import dev.klavia.engine.dict.EmptyUserDictionarySource
 import dev.klavia.engine.glide.Shark2GlideDecoder
 import dev.klavia.engine.suggest.KlaviaSuggestionEngine
 import dev.klavia.ime.data.ClipboardItemModel
@@ -94,7 +94,6 @@ class KlaviaInputMethodService :
 
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         prefsRepository = PreferencesRepository(this, serviceScope)
-
         storageGateway = KlaviaStorageProvider.storageGateway(this)
 
         if (!storageGateway.isUnlocked.value) {
@@ -109,19 +108,15 @@ class KlaviaInputMethodService :
         }
 
         dictionaryRepository = AssetDictionaryRepository(this, serviceScope)
-        val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, storageGateway)
-        val glideDecoder = Shark2GlideDecoder(dictionaryRepository, storageGateway)
+        val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, EmptyUserDictionarySource)
+        val glideDecoder = Shark2GlideDecoder(dictionaryRepository, EmptyUserDictionarySource)
         dictionaryRepository.startPreload { lang, geo ->
             glideDecoder.warmUp(lang, geo)
         }
 
         controller = KlaviaInputController(
-            scope = serviceScope,
             suggestionEngine = suggestionEngine,
             glideDecoder = glideDecoder,
-            onWordCommitted = { word, prevWord, lang, explicit, policy ->
-                storageGateway.recordCommittedWord(word, prevWord, lang, explicit, policy)
-            },
             onSwitchSystemIme = { showSystemImePicker() },
             onLanguageChanged = { newLang ->
                 serviceScope.launch {
@@ -185,9 +180,8 @@ class KlaviaInputMethodService :
                     },
                     onSpacebarCursorMove = { steps -> controller.onSpacebarCursorMove(steps) },
                     onBackspaceSwipeDeleteWord = { controller.onBackspaceSwipeDeleteWord() },
-                    onRestoreDeletedWords = { controller.onRestoreDeletedWords() },
                     onSuggestionTap = { candidate -> controller.onSuggestionTap(candidate) },
-                    onToggleToolbar = { controller.onToggleToolbarExpanded() },
+                    onToggleMasterMenu = { controller.onToggleMasterMenu() },
                     onOpenPanel = { panel ->
                         controller.onSetActivePanel(panel)
                         if (panel == ActivePanel.CLIPBOARD || panel == ActivePanel.EMOJI) {
@@ -227,17 +221,9 @@ class KlaviaInputMethodService :
                             refreshAuxiliaryData()
                         }
                     },
-                    onToggleDynamicColor = { enabled ->
-                        serviceScope.launch { prefsRepository.update { it.copy(useDynamicColor = enabled) } }
-                    },
-                    onSelectPalette = { palette ->
-                        serviceScope.launch { prefsRepository.update { it.copy(palette = palette) } }
-                    },
-                    onSelectThemeMode = { mode ->
-                        serviceScope.launch { prefsRepository.update { it.copy(themeMode = mode) } }
-                    },
-                    onToggleBorders = { borders ->
-                        serviceScope.launch { prefsRepository.update { it.copy(showKeyBorders = borders) } }
+                    onCalculatorInsert = { result ->
+                        controller.onCommitDirectText(result)
+                        controller.onSetActivePanel(ActivePanel.KEYBOARD)
                     },
                     onOpenSettings = { openSettingsApp() },
                     onHapticTick = { strong ->
@@ -267,7 +253,16 @@ class KlaviaInputMethodService :
         super.onStartInput(attribute, restarting)
         inlineAutofillHandler.clear()
         val info = attribute ?: return
-        controller.onStartInput(info.inputType, info.imeOptions)
+        val hintPieces = listOfNotNull(
+            info.hintText?.toString(),
+            info.fieldName,
+            info.label?.toString(),
+        ).joinToString(" ").takeIf { it.isNotBlank() }
+        controller.onStartInput(
+            inputType = info.inputType,
+            imeOptions = info.imeOptions,
+            hintText = hintPieces,
+        )
         refreshAuxiliaryData()
     }
 

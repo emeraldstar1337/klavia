@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,17 +24,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.EmojiEmotions
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EmojiEmotions
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
@@ -49,106 +47,157 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.klavia.core.model.ActivePanel
 import dev.klavia.engine.dict.SuggestionCandidate
+import dev.klavia.ime.R
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
+import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 
-private enum class TopBarVisualMode {
-    UNDO_RESTORE,
+private enum class CenterStripMode {
+    MASTER_MENU,
     INLINE_AUTOFILL,
     SUGGESTIONS,
-    ICON_TOOLBAR,
 }
 
+/**
+ * Strictly follows reference TopBar layout:
+ * [ Master Grid / Incognito Hat+Glasses ] [ Suggestions / Autofill / Master Menu ] [ Clipboard ] [ Emoji ]
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KlaviaTopBar(
     suggestions: List<SuggestionCandidate>,
     isComposing: Boolean,
     inlineAutofillViews: List<View>,
-    undoRestoreText: String?,
     showSuggestionsEnabled: Boolean,
-    toolbarExpanded: Boolean,
+    masterMenuOpen: Boolean,
     activePanel: ActivePanel,
     isIncognito: Boolean,
     onSuggestionTap: (SuggestionCandidate) -> Unit,
-    onRestoreDeletedWords: () -> Unit,
-    onToggleToolbar: () -> Unit,
+    onToggleMasterMenu: () -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onToggleIncognito: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val mode = when {
-        !undoRestoreText.isNullOrEmpty() -> TopBarVisualMode.UNDO_RESTORE
-        inlineAutofillViews.isNotEmpty() && !isComposing && !toolbarExpanded -> TopBarVisualMode.INLINE_AUTOFILL
-        showSuggestionsEnabled && suggestions.isNotEmpty() && !toolbarExpanded && activePanel == ActivePanel.KEYBOARD ->
-            TopBarVisualMode.SUGGESTIONS
-        else -> TopBarVisualMode.ICON_TOOLBAR
+
+    val centerMode = when {
+        masterMenuOpen -> CenterStripMode.MASTER_MENU
+        inlineAutofillViews.isNotEmpty() && !isComposing -> CenterStripMode.INLINE_AUTOFILL
+        else -> CenterStripMode.SUGGESTIONS
     }
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .height(KlaviaDirectionBTokens.TopBarHeight)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnimatedContent(
-            targetState = mode,
-            transitionSpec = {
-                fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-            },
-            label = "topBarMode",
-        ) { currentMode ->
-            when (currentMode) {
-                TopBarVisualMode.UNDO_RESTORE -> {
-                    UndoRestoreStrip(
-                        preview = undoRestoreText.orEmpty(),
-                        isIncognito = isIncognito,
-                        onToggleIncognito = onToggleIncognito,
-                        onRestore = onRestoreDeletedWords,
-                    )
-                }
-                TopBarVisualMode.INLINE_AUTOFILL -> {
-                    InlineAutofillStrip(
-                        views = inlineAutofillViews,
-                        isIncognito = isIncognito,
-                        onToggleToolbar = onToggleToolbar,
-                        onToggleIncognito = onToggleIncognito,
-                    )
-                }
-                TopBarVisualMode.SUGGESTIONS -> {
-                    SuggestionsStrip(
-                        suggestions = suggestions,
-                        isIncognito = isIncognito,
-                        onSuggestionTap = onSuggestionTap,
-                        onToggleToolbar = onToggleToolbar,
-                        onOpenEmoji = { onOpenPanel(ActivePanel.EMOJI) },
-                        onOpenClipboard = { onOpenPanel(ActivePanel.CLIPBOARD) },
-                    )
-                }
-                TopBarVisualMode.ICON_TOOLBAR -> {
-                    IconToolbarStrip(
-                        activePanel = activePanel,
-                        isIncognito = isIncognito,
-                        onOpenPanel = onOpenPanel,
-                        onToggleIncognito = onToggleIncognito,
-                        onOpenSettings = onOpenSettings,
-                    )
+        // Left: Master Button (or Hero #2 Incognito Hat-and-Glasses in MaterialShapes.SoftBurst)
+        if (isIncognito && !masterMenuOpen) {
+            IncognitoHeroBadge(onClick = onToggleMasterMenu)
+        } else {
+            TopBarCircleButton(
+                icon = Icons.Rounded.GridView,
+                contentDescription = "Меню инструментов",
+                selected = masterMenuOpen,
+                containerColor = if (masterMenuOpen) colors.primary else colors.secondaryContainer,
+                contentColor = if (masterMenuOpen) colors.onPrimary else colors.onSecondaryContainer,
+                onClick = onToggleMasterMenu,
+            )
+        }
+
+        // Center: Suggestions / Inline Autofill / Expanded Master Menu (Incognito · Calculator · Settings)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = centerMode,
+                transitionSpec = {
+                    fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                },
+                label = "topBarCenter",
+            ) { mode ->
+                when (mode) {
+                    CenterStripMode.MASTER_MENU -> {
+                        MasterMenuStrip(
+                            isIncognito = isIncognito,
+                            calculatorActive = activePanel == ActivePanel.CALCULATOR,
+                            onToggleIncognito = onToggleIncognito,
+                            onToggleCalculator = {
+                                onOpenPanel(
+                                    if (activePanel == ActivePanel.CALCULATOR) ActivePanel.KEYBOARD else ActivePanel.CALCULATOR,
+                                )
+                            },
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
+                    CenterStripMode.INLINE_AUTOFILL -> {
+                        InlineAutofillStrip(views = inlineAutofillViews)
+                    }
+                    CenterStripMode.SUGGESTIONS -> {
+                        if (showSuggestionsEnabled && suggestions.isNotEmpty() && activePanel == ActivePanel.KEYBOARD) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                suggestions.take(3).forEachIndexed { idx, candidate ->
+                                    SuggestionPillChip(
+                                        word = candidate.word,
+                                        isPrimary = idx == 0,
+                                        onClick = { onSuggestionTap(candidate) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }
+
+        // Right: Clipboard + Emoji (always visible on the right of suggestions, matching spec!)
+        TopBarCircleButton(
+            icon = if (activePanel == ActivePanel.CLIPBOARD) Icons.Rounded.ContentPaste else Icons.Outlined.ContentPaste,
+            contentDescription = "Буфер обмена",
+            selected = activePanel == ActivePanel.CLIPBOARD,
+            containerColor = if (activePanel == ActivePanel.CLIPBOARD) colors.primary else colors.surfaceContainerHigh,
+            contentColor = if (activePanel == ActivePanel.CLIPBOARD) colors.onPrimary else colors.onSurface,
+            onClick = {
+                onOpenPanel(if (activePanel == ActivePanel.CLIPBOARD) ActivePanel.KEYBOARD else ActivePanel.CLIPBOARD)
+            },
+        )
+        TopBarCircleButton(
+            icon = if (activePanel == ActivePanel.EMOJI) Icons.Rounded.EmojiEmotions else Icons.Outlined.EmojiEmotions,
+            contentDescription = "Смайлики",
+            selected = activePanel == ActivePanel.EMOJI,
+            containerColor = if (activePanel == ActivePanel.EMOJI) colors.primary else colors.surfaceContainerHigh,
+            contentColor = if (activePanel == ActivePanel.EMOJI) colors.onPrimary else colors.onSurface,
+            onClick = {
+                onOpenPanel(if (activePanel == ActivePanel.EMOJI) ActivePanel.KEYBOARD else ActivePanel.EMOJI)
+            },
+        )
     }
 }
 
 /**
- * Hero Moment #2: Expressive Incognito emblem badge rendered in M3 MaterialShapes.SoftBurst
- * with tertiary color role (replaces text labels on Spacebar).
+ * Hero Moment #2: Incognito hat-and-glasses emblem inside MaterialShapes.SoftBurst.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -160,137 +209,98 @@ private fun IncognitoHeroBadge(
     val burstShape = MaterialShapes.SoftBurst.toShape()
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(burstShape)
             .background(colors.tertiary)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Shield,
-            contentDescription = "Режим Инкогнито активен",
+            painter = painterResource(R.drawable.ic_incognito),
+            contentDescription = "Инкогнито",
             tint = colors.onTertiary,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(21.dp),
         )
     }
 }
 
+/**
+ * Master Menu hidden behind the left grid button: Incognito, Calculator, Settings (no Palette button).
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun IconToolbarStrip(
-    activePanel: ActivePanel,
+private fun MasterMenuStrip(
     isIncognito: Boolean,
-    onOpenPanel: (ActivePanel) -> Unit,
+    calculatorActive: Boolean,
     onToggleIncognito: () -> Unit,
+    onToggleCalculator: () -> Unit,
     onOpenSettings: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolbarIconPill(
-            icon = if (activePanel == ActivePanel.EMOJI) Icons.Rounded.EmojiEmotions else Icons.Outlined.EmojiEmotions,
-            contentDescription = "Эмодзи",
-            selected = activePanel == ActivePanel.EMOJI,
-            onClick = {
-                onOpenPanel(if (activePanel == ActivePanel.EMOJI) ActivePanel.KEYBOARD else ActivePanel.EMOJI)
-            },
-        )
-        ToolbarIconPill(
-            icon = if (activePanel == ActivePanel.CLIPBOARD) Icons.Rounded.ContentPaste else Icons.Outlined.ContentPaste,
-            contentDescription = "Буфер обмена",
-            selected = activePanel == ActivePanel.CLIPBOARD,
-            onClick = {
-                onOpenPanel(if (activePanel == ActivePanel.CLIPBOARD) ActivePanel.KEYBOARD else ActivePanel.CLIPBOARD)
-            },
-        )
-        if (isIncognito) {
-            IncognitoHeroBadge(onClick = onToggleIncognito)
-        } else {
-            ToolbarIconPill(
-                icon = Icons.Outlined.Shield,
-                contentDescription = "Инкогнито",
-                selected = false,
-                onClick = onToggleIncognito,
-            )
-        }
-        ToolbarIconPill(
-            icon = if (activePanel == ActivePanel.QUICK_THEME) Icons.Rounded.Palette else Icons.Outlined.Palette,
-            contentDescription = "Быстрая тема",
-            selected = activePanel == ActivePanel.QUICK_THEME,
-            onClick = {
-                onOpenPanel(if (activePanel == ActivePanel.QUICK_THEME) ActivePanel.KEYBOARD else ActivePanel.QUICK_THEME)
-            },
-        )
-        ToolbarIconPill(
-            icon = Icons.Outlined.Settings,
-            contentDescription = "Настройки",
-            selected = false,
-            onClick = onOpenSettings,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun SuggestionsStrip(
-    suggestions: List<SuggestionCandidate>,
-    isIncognito: Boolean,
-    onSuggestionTap: (SuggestionCandidate) -> Unit,
-    onToggleToolbar: () -> Unit,
-    onOpenEmoji: () -> Unit,
-    onOpenClipboard: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isIncognito) {
-            IncognitoHeroBadge(onClick = onToggleToolbar)
-        } else {
-            ToolbarIconPill(
-                icon = Icons.Rounded.Apps,
-                contentDescription = "Панель инструментов",
-                selected = false,
-                onClick = onToggleToolbar,
+        // Incognito toggle pill (hat + glasses)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(38.dp)
+                .clip(RoundedCornerShape(if (isIncognito) 12.dp else 20.dp))
+                .background(if (isIncognito) colors.tertiary else colors.secondaryContainer)
+                .clickable(onClick = onToggleIncognito)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_incognito),
+                contentDescription = "Инкогнито",
+                tint = if (isIncognito) colors.onTertiary else colors.onSecondaryContainer,
+                modifier = Modifier.size(19.dp),
             )
         }
 
+        // Built-in Calculator pill
         Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(38.dp)
+                .clip(RoundedCornerShape(if (calculatorActive) 12.dp else 20.dp))
+                .background(if (calculatorActive) colors.primary else colors.secondaryContainer)
+                .clickable(onClick = onToggleCalculator)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            suggestions.take(3).forEachIndexed { idx, candidate ->
-                val isPrimary = idx == 0
-                SuggestionPillChip(
-                    word = candidate.word,
-                    isPrimary = isPrimary,
-                    onClick = { onSuggestionTap(candidate) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            Icon(
+                imageVector = if (calculatorActive) Icons.Rounded.Calculate else Icons.Outlined.Calculate,
+                contentDescription = "Калькулятор",
+                tint = if (calculatorActive) colors.onPrimary else colors.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
+            )
         }
 
-        ToolbarIconPill(
-            icon = Icons.Outlined.EmojiEmotions,
-            contentDescription = "Эмодзи",
-            selected = false,
-            containerColor = colors.surfaceContainerHigh,
-            contentColor = colors.onSurfaceVariant,
-            onClick = onOpenEmoji,
-        )
-        ToolbarIconPill(
-            icon = Icons.Outlined.ContentPaste,
-            contentDescription = "Буфер обмена",
-            selected = false,
-            containerColor = colors.surfaceContainerHigh,
-            contentColor = colors.onSurfaceVariant,
-            onClick = onOpenClipboard,
-        )
+        // Settings pill
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(38.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.secondaryContainer)
+                .clickable(onClick = onOpenSettings)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = "Настройки",
+                tint = colors.onSecondaryContainer,
+                modifier = Modifier.size(19.dp),
+            )
+        }
     }
 }
 
@@ -315,7 +325,7 @@ private fun SuggestionPillChip(
 
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(36.dp)
             .clip(RoundedCornerShape(radius))
             .background(if (isPrimary) colors.tertiaryContainer else colors.surfaceContainerHigh)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
@@ -324,12 +334,9 @@ private fun SuggestionPillChip(
     ) {
         Text(
             text = word,
-            // M3E Emphasized Label Large (Bold) for top suggestion vs Baseline Label Large (Medium)
-            style = if (isPrimary) {
-                MaterialTheme.typography.labelLargeEmphasized
-            } else {
-                MaterialTheme.typography.labelLarge
-            },
+            fontFamily = KlaviaGoogleSans,
+            fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = 14.sp,
             color = if (isPrimary) colors.onTertiaryContainer else colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -337,128 +344,58 @@ private fun SuggestionPillChip(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun UndoRestoreStrip(
-    preview: String,
-    isIncognito: Boolean,
-    onToggleIncognito: () -> Unit,
-    onRestore: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (isIncognito) {
-            IncognitoHeroBadge(onClick = onToggleIncognito)
-        }
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(36.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.tertiaryContainer)
-                .clickable(onClick = onRestore)
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.Undo,
-                contentDescription = null,
-                tint = colors.onTertiaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = "Вернуть «${preview.trim().take(24)}»",
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                color = colors.onTertiaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 6.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun InlineAutofillStrip(
     views: List<View>,
-    isIncognito: Boolean,
-    onToggleToolbar: () -> Unit,
-    onToggleIncognito: () -> Unit,
 ) {
-    Row(
+    AndroidView(
         modifier = Modifier
             .fillMaxWidth()
+            .fillMaxHeight()
             .clipToBounds(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (isIncognito) {
-            IncognitoHeroBadge(onClick = onToggleIncognito)
-        } else {
-            ToolbarIconPill(
-                icon = Icons.Rounded.Apps,
-                contentDescription = "Панель инструментов",
-                selected = false,
-                onClick = onToggleToolbar,
-            )
-        }
-
-        AndroidView(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .clipToBounds(),
-            factory = { ctx ->
-                HorizontalScrollView(ctx).apply {
-                    isHorizontalScrollBarEnabled = false
-                    clipToPadding = true
-                    clipChildren = true
-                    addView(
-                        LinearLayout(ctx).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = android.view.Gravity.CENTER_VERTICAL
-                        },
-                        ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        ),
-                    )
-                }
-            },
-            update = { scroll ->
-                val container = scroll.getChildAt(0) as LinearLayout
-                container.removeAllViews()
-                val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
-                for (child in views) {
-                    (child.parent as? ViewGroup)?.removeView(child)
-                    val lp = LinearLayout.LayoutParams(
+        factory = { ctx ->
+            HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = true
+                clipChildren = true
+                addView(
+                    LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                    },
+                    ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginEnd = gapPx }
-                    container.addView(child, lp)
-                }
-            },
-        )
-    }
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        },
+        update = { scroll ->
+            val container = scroll.getChildAt(0) as LinearLayout
+            container.removeAllViews()
+            val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
+            for (child in views) {
+                (child.parent as? ViewGroup)?.removeView(child)
+                val lp = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = gapPx }
+                container.addView(child, lp)
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ToolbarIconPill(
+private fun TopBarCircleButton(
     icon: ImageVector,
     contentDescription: String,
     selected: Boolean,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit,
-    containerColor: Color? = null,
-    contentColor: Color? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -470,25 +407,22 @@ private fun ToolbarIconPill(
             else -> KlaviaDirectionBTokens.ModifierRestRadius
         },
         animationSpec = motion.fastSpatialSpec(),
-        label = "tbRadius",
+        label = "topBtnRadius",
     )
-
-    val bg = containerColor ?: if (selected) colors.primary else colors.secondaryContainer
-    val fg = contentColor ?: if (selected) colors.onPrimary else colors.onSecondaryContainer
 
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(RoundedCornerShape(radius))
-            .background(bg)
+            .background(containerColor)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = fg,
-            modifier = Modifier.size(19.dp),
+            tint = contentColor,
+            modifier = Modifier.size(20.dp),
         )
     }
 }

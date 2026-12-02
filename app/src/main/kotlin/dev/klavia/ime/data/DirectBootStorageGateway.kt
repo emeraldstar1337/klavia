@@ -1,22 +1,19 @@
 package dev.klavia.ime.data
 
 import dev.klavia.core.model.InputPolicy
-import dev.klavia.core.model.KeyboardLanguage
-import dev.klavia.engine.dict.UserDictionarySource
-import dev.klavia.engine.dict.UserWordEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Direct-Boot-safe gateway around Credential-Encrypted storage (Room).
+ * Direct-Boot-safe gateway around Credential-Encrypted storage (Room) for clipboard & recent emojis.
  * Guarantees [storeFactory] is NEVER invoked before UserManager.isUserUnlocked,
  * and enforces [InputPolicy] read & write isolation for Incognito and Password fields.
  */
 class DirectBootStorageGateway(
     private val isUserUnlockedProvider: () -> Boolean,
     private val storeFactory: () -> PersonalStore,
-) : UserDictionarySource {
+) {
 
     private val _isUnlocked = MutableStateFlow(isUserUnlockedProvider())
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
@@ -38,41 +35,6 @@ class DirectBootStorageGateway(
         }
     }
 
-    override fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<UserWordEntry> {
-        val store = storeOrNull() ?: return emptyList()
-        return store.queryConfirmedPrefix(prefix, language, limit).map { (w, f) ->
-            UserWordEntry(word = w, frequency = f, language = language)
-        }
-    }
-
-    override fun lookupExact(word: String, language: KeyboardLanguage): UserWordEntry? {
-        val store = storeOrNull() ?: return null
-        val (w, f) = store.queryConfirmedExact(word, language) ?: return null
-        return UserWordEntry(word = w, frequency = f, language = language)
-    }
-
-    override fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int): List<String> {
-        val store = storeOrNull() ?: return emptyList()
-        return store.queryNextWords(previousWord, language, limit)
-    }
-
-    suspend fun recordCommittedWord(
-        word: String,
-        previousWord: String?,
-        language: KeyboardLanguage,
-        explicitConfirm: Boolean,
-        policy: InputPolicy,
-    ) {
-        if (!policy.allowLearning) return
-        val store = storeOrNull() ?: return
-        val clean = word.trim()
-        if (clean.length < 2 || !clean.any { it.isLetter() }) return
-        store.upsertUserWord(clean, language, explicitConfirm)
-        if (!previousWord.isNullOrBlank()) {
-            store.upsertUserBigram(previousWord, clean, language)
-        }
-    }
-
     suspend fun recordClipboardItem(
         text: String,
         isSensitive: Boolean,
@@ -86,7 +48,11 @@ class DirectBootStorageGateway(
         store.insertClipboardItem(text, nowMs, maxItems, retentionHours)
     }
 
-    suspend fun getClipboardItems(policy: InputPolicy, nowMs: Long = System.currentTimeMillis(), retentionHours: Int = 24): List<ClipboardItemModel> {
+    suspend fun getClipboardItems(
+        policy: InputPolicy,
+        nowMs: Long = System.currentTimeMillis(),
+        retentionHours: Int = 24,
+    ): List<ClipboardItemModel> {
         val store = storeOrNull() ?: return emptyList()
         store.pruneExpiredClipboard(nowMs, retentionHours)
         return store.getClipboardItems(includeUnpinned = policy.allowPersonalRead)
@@ -109,19 +75,8 @@ class DirectBootStorageGateway(
         storeOrNull()?.recordRecentEmoji(emoji)
     }
 
-    suspend fun getRecentEmojis(policy: InputPolicy, limit: Int = 24): List<String> {
+    suspend fun getRecentEmojis(policy: InputPolicy, limit: Int = 32): List<String> {
         if (!policy.allowPersonalRead) return emptyList()
         return storeOrNull()?.getRecentEmojis(limit) ?: emptyList()
-    }
-
-    suspend fun getAllUserWords(): List<UserWordRecord> =
-        storeOrNull()?.getAllUserWords() ?: emptyList()
-
-    suspend fun deleteUserWord(word: String, language: KeyboardLanguage) {
-        storeOrNull()?.deleteUserWord(word, language)
-    }
-
-    suspend fun clearUserDictionary() {
-        storeOrNull()?.clearUserDictionary()
     }
 }

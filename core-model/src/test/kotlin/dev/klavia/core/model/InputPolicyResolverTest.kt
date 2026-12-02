@@ -62,7 +62,7 @@ class InputPolicyResolverTest {
     }
 
     @Test
-    fun passwordFieldsDisableT9GlideAndLearningWithoutFlashingIncognitoTheme() {
+    fun passwordFieldsAutomaticallyEnableIncognitoThemeAndDisableT9AndGlide() {
         val passwordTypes = listOf(
             InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
             InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_WEB_PASSWORD,
@@ -77,7 +77,7 @@ class InputPolicyResolverTest {
                 manualIncognito = false,
             )
             assertEquals(PrivacyMode.PASSWORD_FIELD, resolved.policy.mode)
-            assertFalse("Password field must not flash incognito theme", resolved.policy.useIncognitoTheme)
+            assertTrue("Password field must automatically activate incognito mode & badge", resolved.policy.useIncognitoTheme)
             assertFalse(resolved.policy.allowLearning)
             assertFalse(resolved.policy.allowPersonalRead)
             assertFalse(resolved.policy.allowSuggestions)
@@ -122,29 +122,41 @@ class InputPolicyResolverTest {
     }
 
     @Test
-    fun emailAndUriNormalFieldsKeepPersonalClipboardReadableAndManualIncognitoStaysDarkOnPassword() {
+    fun loginAndEmailFieldsAutoActivateIncognitoWhileNormalUriStaysNormal() {
         val email = InputPolicyResolver.resolve(
             inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
             imeOptions = ImeOptionFlags.IME_ACTION_NEXT,
             manualIncognito = false,
         )
-        assertTrue("Email field must allow reading clipboard/recent emojis", email.policy.allowPersonalRead)
-        assertFalse("Email field must disable T9 suggestions", email.policy.allowSuggestions)
-        assertFalse(email.policy.useIncognitoTheme)
+        assertEquals(PrivacyMode.INCOGNITO, email.policy.mode)
+        assertTrue("Email/login field must auto-enable incognito theme", email.policy.useIncognitoTheme)
+        assertFalse(email.policy.allowClipboardCapture)
+
+        val loginByHint = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT,
+            imeOptions = ImeOptionFlags.IME_ACTION_NEXT,
+            manualIncognito = false,
+            hintText = "Введите логин",
+        )
+        assertEquals(PrivacyMode.INCOGNITO, loginByHint.policy.mode)
+        assertTrue("Login hint must auto-enable incognito", loginByHint.policy.useIncognitoTheme)
+
+        val loginByAutofill = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT,
+            imeOptions = ImeOptionFlags.IME_ACTION_NEXT,
+            manualIncognito = false,
+            autofillHints = listOf("username"),
+        )
+        assertEquals(PrivacyMode.INCOGNITO, loginByAutofill.policy.mode)
+        assertTrue(loginByAutofill.policy.useIncognitoTheme)
 
         val uri = InputPolicyResolver.resolve(
             inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_URI,
             imeOptions = ImeOptionFlags.IME_ACTION_GO,
             manualIncognito = false,
         )
-        assertTrue("URI field must allow reading clipboard/recent emojis", uri.policy.allowPersonalRead)
-
-        val passwordWithManualIncognito = InputPolicyResolver.resolve(
-            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
-            imeOptions = ImeOptionFlags.IME_ACTION_DONE,
-            manualIncognito = true,
-        )
-        assertEquals(PrivacyMode.PASSWORD_FIELD, passwordWithManualIncognito.policy.mode)
-        assertTrue("Manual incognito should stay dark on password fields", passwordWithManualIncognito.policy.useIncognitoTheme)
+        assertEquals(PrivacyMode.NORMAL, uri.policy.mode)
+        assertTrue("Normal URI field stays readable for clipboard", uri.policy.allowPersonalRead)
+        assertFalse(uri.policy.useIncognitoTheme)
     }
 }

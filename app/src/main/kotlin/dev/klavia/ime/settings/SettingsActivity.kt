@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.UserManager
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -27,18 +26,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
@@ -47,12 +43,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -76,10 +71,10 @@ import dev.klavia.core.model.KeyboardLanguage
 import dev.klavia.core.model.KlaviaSettings
 import dev.klavia.core.model.ThemeMode
 import dev.klavia.core.model.ThemePalette
+import dev.klavia.ime.R
 import dev.klavia.ime.data.DirectBootStorageGateway
 import dev.klavia.ime.data.KlaviaStorageProvider
 import dev.klavia.ime.data.PreferencesRepository
-import dev.klavia.ime.data.UserWordRecord
 import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaExpressiveTheme
 import kotlinx.coroutines.launch
@@ -131,23 +126,16 @@ private fun KlaviaSettingsScreen(
     var imeEnabled by remember { mutableStateOf(isKlaviaEnabled(context)) }
     var imeSelected by remember { mutableStateOf(isKlaviaSelected(context)) }
     var sandboxText by remember { mutableStateOf("") }
-    var userWords by remember { mutableStateOf<List<UserWordRecord>>(emptyList()) }
-    var showUserWords by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 imeEnabled = isKlaviaEnabled(context)
                 imeSelected = isKlaviaSelected(context)
-                scope.launch { userWords = storageGateway.getAllUserWords() }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(Unit) {
-        userWords = storageGateway.getAllUserWords()
     }
 
     Scaffold(
@@ -198,7 +186,7 @@ private fun KlaviaSettingsScreen(
                 )
             }
 
-            // 2. Appearance & Material 3 Expressive
+            // 2. Appearance & Material 3 Expressive (palette controls live here in Settings)
             item(key = "appearance") {
                 SettingsSectionCard(title = "Внешний вид · Material 3 Expressive") {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -338,8 +326,8 @@ private fun KlaviaSettingsScreen(
             item(key = "t9_gestures") {
                 SettingsSectionCard(title = "Т9, подсказки и жесты") {
                     SettingsToggleRow(
-                        title = "Полоса подсказок",
-                        subtitle = "Если выключить, сверху останется панель эмблем",
+                        title = "Подсказки слов",
+                        subtitle = "Показывать 3 подсказки между мастер-кнопкой и буфером",
                         checked = settings.showSuggestions,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showSuggestions = v) } },
                     )
@@ -353,7 +341,7 @@ private fun KlaviaSettingsScreen(
                     SectionDivider()
                     SettingsToggleRow(
                         title = "Предсказание следующего слова",
-                        subtitle = "По оффлайн-биграммам и личному словарю",
+                        subtitle = "По встроенным оффлайн-биграммам",
                         checked = settings.nextWordPrediction,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(nextWordPrediction = v) } },
                     )
@@ -388,115 +376,35 @@ private fun KlaviaSettingsScreen(
                     SectionDivider()
                     SettingsToggleRow(
                         title = "Удаление слов от Backspace",
-                        subtitle = "Свайп влево удаляет слова с кнопкой «Вернуть»",
+                        subtitle = "Свайп влево от Backspace быстро удаляет слова",
                         checked = settings.backspaceSwipeDelete,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(backspaceSwipeDelete = v) } },
                     )
                 }
             }
 
-            // 5. Privacy, Clipboard & Personal Dictionary
+            // 5. Privacy & Clipboard (personal dictionary removed)
             item(key = "privacy") {
-                SettingsSectionCard(title = "Приватность, буфер и личный словарь") {
+                SettingsSectionCard(title = "Приватность и буфер обмена") {
                     SettingsToggleRow(
                         title = "История буфера обмена",
-                        subtitle = "Локально до 30 записей · автоочистка через 24 ч · пропускает пароли",
+                        subtitle = "До 30 записей локально · автоочистка через 24 ч · отключается в Инкогнито, логинах и паролях",
                         checked = settings.clipboardHistoryEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(clipboardHistoryEnabled = v) } },
                     )
-                    SectionDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Spacer(Modifier.height(6.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch { storageGateway.clearUnpinnedClipboard() }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Личный словарь (${userWords.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = "Хранится только на устройстве, отключается в Инкогнито",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = { showUserWords = !showUserWords }) {
-                            Text(if (showUserWords) "Скрыть" else "Показать")
-                        }
-                    }
-
-                    if (showUserWords) {
-                        if (userWords.isEmpty()) {
-                            Text(
-                                text = "Пока нет выученных слов",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        } else {
-                            userWords.take(40).forEach { record ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "${record.word} (${record.language.code})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            scope.launch {
-                                                storageGateway.deleteUserWord(record.word, record.language)
-                                                userWords = storageGateway.getAllUserWords()
-                                            }
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Удалить слово",
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                scope.launch { storageGateway.clearUnpinnedClipboard() }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Очистить буфер")
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                scope.launch {
-                                    storageGateway.clearUserDictionary()
-                                    userWords = emptyList()
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Очистить словарь")
-                        }
+                        Text("Очистить незакреплённый буфер")
                     }
                 }
             }
 
-            // 6. Open-source & offline badge
+            // 6. Open-source & Incognito badge
             item(key = "about") {
                 val burst = MaterialShapes.SoftBurst.toShape()
                 Surface(
@@ -512,16 +420,16 @@ private fun KlaviaSettingsScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(42.dp)
                                 .clip(burst)
                                 .background(MaterialTheme.colorScheme.tertiary),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Shield,
+                                painter = painterResource(R.drawable.ic_incognito),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                         Column {
@@ -530,7 +438,7 @@ private fun KlaviaSettingsScreen(
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                             )
                             Text(
-                                text = "У приложения нет разрешения INTERNET — ни одна буква не покидает телефон.",
+                                text = "Без разрешения INTERNET · Инкогнито включается автоматически на полях логина и пароля.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -612,7 +520,7 @@ private fun SetupAndSandboxCard(
             OutlinedTextField(
                 value = sandboxText,
                 onValueChange = onSandboxChange,
-                label = { Text("Проверить клавиатуру (Т9, свайп, Инкогнито)") },
+                label = { Text("Проверить клавиатуру (Т9, свайп, калькулятор)") },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )

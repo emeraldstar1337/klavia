@@ -71,10 +71,21 @@ data class ResolvedInputContext(
 
 object InputPolicyResolver {
 
+    private val loginHintKeywords = listOf(
+        "логин", "login", "username", "user name", "пароль", "password",
+        "e-mail", "email", "почта", "учётн", "учетн",
+    )
+
+    private val loginAutofillHints = setOf(
+        "username", "password", "newusername", "newpassword", "emailaddress",
+    )
+
     fun resolve(
         inputType: Int,
         imeOptions: Int,
         manualIncognito: Boolean,
+        hintText: String? = null,
+        autofillHints: List<String> = emptyList(),
     ): ResolvedInputContext {
         val inputClass = inputType and InputTypeFlags.TYPE_MASK_CLASS
         val variation = inputType and InputTypeFlags.TYPE_MASK_VARIATION
@@ -103,6 +114,11 @@ object InputPolicyResolver {
             else -> FieldContext.NORMAL
         }
 
+        val lowerHint = hintText?.lowercase().orEmpty()
+        val isLoginField = fieldContext == FieldContext.EMAIL ||
+            (lowerHint.isNotEmpty() && loginHintKeywords.any { it in lowerHint }) ||
+            autofillHints.any { it.lowercase() in loginAutofillHints }
+
         val initialLayer = when (inputClass) {
             InputTypeFlags.TYPE_CLASS_NUMBER,
             InputTypeFlags.TYPE_CLASS_DATETIME,
@@ -119,22 +135,21 @@ object InputPolicyResolver {
                 allowSuggestions = false,
                 allowGlide = false,
                 allowClipboardCapture = false,
-                // Keep manual incognito dark if user intentionally enabled it; never flash dark otherwise
-                useIncognitoTheme = manualIncognito,
+                // Automatically show Incognito theme & hat-and-glasses badge on password fields
+                useIncognitoTheme = true,
             )
-            manualIncognito || noPersonalizedLearning -> InputPolicy(
+            manualIncognito || noPersonalizedLearning || isLoginField -> InputPolicy(
                 mode = PrivacyMode.INCOGNITO,
                 allowLearning = false,
                 allowPersonalRead = false,
-                allowSuggestions = !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
-                allowGlide = initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
+                allowSuggestions = !isLoginField && !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
+                allowGlide = !isLoginField && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
                 allowClipboardCapture = false,
                 useIncognitoTheme = true,
             )
             else -> InputPolicy(
                 mode = PrivacyMode.NORMAL,
-                allowLearning = fieldContext == FieldContext.NORMAL && !noSuggestionsFlag,
-                // Normal fields (incl. Email/URI) still allow reading clipboard & recent emojis; T9 is gated by allowSuggestions
+                allowLearning = true,
                 allowPersonalRead = true,
                 allowSuggestions = !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
                 allowGlide = initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,

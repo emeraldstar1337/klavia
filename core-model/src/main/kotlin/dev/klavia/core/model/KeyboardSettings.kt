@@ -14,9 +14,9 @@ enum class ThemeMode(val displayNameRu: String) {
 }
 
 enum class KeyboardHeightPreset(val rowHeightDp: Int, val displayNameRu: String) {
-    COMPACT(rowHeightDp = 42, displayNameRu = "Компактная"),
-    NORMAL(rowHeightDp = 48, displayNameRu = "Обычная"),
-    TALL(rowHeightDp = 54, displayNameRu = "Высокая"),
+    COMPACT(rowHeightDp = 50, displayNameRu = "Компактная"),
+    NORMAL(rowHeightDp = 56, displayNameRu = "Обычная"),
+    TALL(rowHeightDp = 62, displayNameRu = "Высокая"),
 }
 
 enum class HapticStrength(val durationMs: Long, val amplitude: Int, val displayNameRu: String) {

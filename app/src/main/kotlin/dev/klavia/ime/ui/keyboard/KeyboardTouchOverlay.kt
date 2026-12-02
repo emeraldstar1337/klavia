@@ -221,10 +221,10 @@ fun KeyboardGridWithGestures(
         )
     }
 
-    val rowGap = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) 7.dp else 6.dp
-    val keyGap = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) 7.dp else 4.5.dp
+    val rowGap = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) 8.dp else 7.dp
+    val keyGap = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) 8.dp else 4.dp
     val effectiveRowH = if (layout.layer == KeyboardLayer.NUMPAD || layout.layer == KeyboardLayer.PHONE) {
-        (rowHeightDp + 6).dp
+        (rowHeightDp + 4).dp
     } else {
         rowHeightDp.dp
     }
@@ -505,6 +505,7 @@ fun KeyboardGridWithGestures(
                             isPressed = isPressed,
                             shiftState = shiftState,
                             showBorders = showKeyBorders,
+                            rowHeightDp = rowHeightDp,
                             modifier = Modifier
                                 .weight(key.weight)
                                 .onGloballyPositioned { coords ->

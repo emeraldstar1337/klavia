@@ -17,18 +17,10 @@ import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.engine.dict.SuggestionEngine
 import dev.klavia.engine.dict.SuggestionResult
 import dev.klavia.engine.geometry.LayoutGeometry
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class KlaviaInputControllerTest {
 
     private class FakeInputBridge : InputConnectionBridge {
@@ -36,7 +28,6 @@ class KlaviaInputControllerTest {
         var cursor: Int = 0
         var composingStart: Int = -1
         var composingEnd: Int = -1
-        var lastAction: ImeActionType? = null
 
         val fullText: String get() = buffer.toString()
 
@@ -94,9 +85,7 @@ class KlaviaInputControllerTest {
             cursor = (cursor + deltaChars).coerceIn(0, buffer.length)
         }
 
-        override fun performEditorAction(action: ImeActionType) {
-            lastAction = action
-        }
+        override fun performEditorAction(action: ImeActionType) = Unit
 
         override fun sendBackspaceKeyEvent() {
             if (cursor > 0) deleteSurroundingText(1, 0)
@@ -104,8 +93,6 @@ class KlaviaInputControllerTest {
     }
 
     private class StubSuggestionEngine : SuggestionEngine {
-        var lastAllowUserHistory: Boolean? = null
-
         override fun suggest(
             composing: String,
             previousWord: String?,
@@ -114,7 +101,6 @@ class KlaviaInputControllerTest {
             hideOffensive: Boolean,
             maxResults: Int,
         ): SuggestionResult {
-            lastAllowUserHistory = allowUserHistory
             if (composing == "привнт") {
                 return SuggestionResult(
                     candidates = listOf(
@@ -122,12 +108,6 @@ class KlaviaInputControllerTest {
                         SuggestionCandidate("привнт", 9.0, isVerbatim = true),
                     ),
                     shouldAutoCorrect = true,
-                )
-            }
-            if (composing.isEmpty() && previousWord == "привет") {
-                return SuggestionResult(
-                    candidates = listOf(SuggestionCandidate("как", 8.0), SuggestionCandidate("всем", 7.0)),
-                    shouldAutoCorrect = false,
                 )
             }
             return SuggestionResult(
@@ -152,20 +132,10 @@ class KlaviaInputControllerTest {
         )
     }
 
-    private fun createController(
-        scope: TestScope,
-        bridge: FakeInputBridge,
-        suggest: StubSuggestionEngine = StubSuggestionEngine(),
-        glide: StubGlideDecoder = StubGlideDecoder(),
-        learnedWords: MutableList<String> = mutableListOf(),
-    ): KlaviaInputController {
+    private fun createController(bridge: FakeInputBridge): KlaviaInputController {
         val controller = KlaviaInputController(
-            scope = scope,
-            suggestionEngine = suggest,
-            glideDecoder = glide,
-            onWordCommitted = { word, _, _, _, policy ->
-                if (policy.allowLearning) learnedWords += word
-            },
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
             onSwitchSystemIme = {},
         )
         controller.attachBridge(bridge)
@@ -174,30 +144,25 @@ class KlaviaInputControllerTest {
     }
 
     @Test
-    fun autoCorrectCommitsOnSpaceAndSingleBackspaceRevertsToVerbatim() = runTest {
+    fun autoCorrectCommitsOnSpaceAndSingleBackspaceRevertsToVerbatim() {
         val bridge = FakeInputBridge()
-        val suggest = StubSuggestionEngine()
-        val controller = createController(this, bridge, suggest)
+        val controller = createController(bridge)
         controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_SEND)
 
         "привнт".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
-        advanceUntilIdle()
         assertEquals("привет", controller.uiState.value.suggestions.first().word)
 
         controller.onKeyTap(KeyAction.Space)
-        advanceUntilIdle()
         assertEquals("привет ", bridge.fullText)
 
-        // Single Backspace reverts the autocorrection back to verbatim "привнт"
         controller.onKeyTap(KeyAction.Backspace)
-        advanceUntilIdle()
         assertEquals("привнт", bridge.fullText)
     }
 
     @Test
-    fun glideCommitsWordWithAutoSpaceAndSingleBackspaceUndoesEntireWord() = runTest {
+    fun glideCommitsWordWithAutoSpaceAndSingleBackspaceUndoesEntireWord() {
         val bridge = FakeInputBridge()
-        val controller = createController(this, bridge)
+        val controller = createController(bridge)
         controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
 
         bridge.commitText("привет")
@@ -208,49 +173,32 @@ class KlaviaInputControllerTest {
             ),
         )
         controller.onGlideComplete(listOf(GlidePoint(0.1f, 0.2f), GlidePoint(0.8f, 0.5f)), ruGeo)
-        advanceUntilIdle()
         assertEquals("привет спасибо", bridge.fullText)
 
-        // Single Backspace removes whole glided word + auto-inserted space
         controller.onKeyTap(KeyAction.Backspace)
-        advanceUntilIdle()
         assertEquals("привет", bridge.fullText)
     }
 
     @Test
-    fun backspaceSwipeDeletesWholeWordsAndOffersOneTapRestoreChip() = runTest {
+    fun backspaceSwipeDeletesWordsCleanlyWithoutUndoBannerAndDeletesSurrogateEmoji() {
         val bridge = FakeInputBridge()
-        val controller = createController(this, bridge)
+        val controller = createController(bridge)
         controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
         bridge.commitText("доброе утро друг")
 
         controller.onBackspaceSwipeDeleteWord()
         controller.onBackspaceSwipeDeleteWord()
         assertEquals("доброе ", bridge.fullText)
-        assertEquals("утро друг", controller.uiState.value.undoRestoreText)
 
-        controller.onRestoreDeletedWords()
-        assertEquals("доброе утро друг", bridge.fullText)
-        assertNull(controller.uiState.value.undoRestoreText)
-    }
-
-    @Test
-    fun backspaceDeletesSurrogatePairEmojiCleanlyWithoutBrokenHalfSurrogate() = runTest {
-        val bridge = FakeInputBridge()
-        val controller = createController(this, bridge)
-        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
-
-        bridge.commitText("ок 😀")
+        bridge.commitText("😀")
         controller.onKeyTap(KeyAction.Backspace)
-        assertEquals("ок ", bridge.fullText)
+        assertEquals("доброе ", bridge.fullText)
     }
 
     @Test
-    fun doubleSpaceInsertsPeriodAndPasswordFieldDisablesT9WithoutIncognitoTheme() = runTest {
+    fun doubleSpaceInsertsPeriodAndLoginOrPasswordAutoEnablesIncognitoTheme() {
         val bridge = FakeInputBridge()
-        val suggest = StubSuggestionEngine()
-        val learned = mutableListOf<String>()
-        val controller = createController(this, bridge, suggest, learnedWords = learned)
+        val controller = createController(bridge)
         controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
 
         bridge.commitText("привет")
@@ -258,68 +206,34 @@ class KlaviaInputControllerTest {
         controller.onKeyTap(KeyAction.Space, nowMs = 1200L)
         assertEquals("привет. ", bridge.fullText)
 
-        // Switch to password field
+        // Password field auto-enables Incognito visual mode & disables suggestions
         controller.onStartInput(
             InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
             ImeOptionFlags.IME_ACTION_DONE,
         )
         assertEquals(PrivacyMode.PASSWORD_FIELD, controller.uiState.value.policy.mode)
-        assertFalse(controller.uiState.value.policy.useIncognitoTheme)
+        assertTrue(controller.uiState.value.policy.useIncognitoTheme)
         assertTrue(controller.uiState.value.suggestions.isEmpty())
 
-        // Toggle manual incognito on normal field -> isolates reads and writes
-        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
-        controller.onToggleIncognito()
-        assertTrue(controller.uiState.value.policy.useIncognitoTheme)
-        controller.onKeyTap(KeyAction.Character("п"))
-        advanceUntilIdle()
-        assertEquals(false, suggest.lastAllowUserHistory)
-        controller.onKeyTap(KeyAction.Space)
-        assertTrue("Incognito must not learn words", learned.isEmpty())
-    }
-
-    @Test
-    fun capsLockPersistsAcrossSpaceAndSuggestionTapAndFinishInputResetsPolicy() = runTest {
-        val bridge = FakeInputBridge()
-        val controller = createController(this, bridge)
-        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
-
-        // Double tap Shift -> CAPS_LOCK
-        controller.onKeyTap(KeyAction.Shift, nowMs = 100L)
-        controller.onKeyTap(KeyAction.Shift, nowMs = 250L)
-        assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
-
-        controller.onKeyTap(KeyAction.Character("П"))
-        controller.onKeyTap(KeyAction.Space, nowMs = 500L)
-        assertEquals("CAPS_LOCK must remain active after Space", ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
-
-        controller.onSuggestionTap(SuggestionCandidate("ПРИВЕТ", 10.0))
-        assertEquals("CAPS_LOCK must remain active after suggestion tap", ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
-
-        // Plain Backspace clears stale undoRestoreText
-        controller.onBackspaceSwipeDeleteWord()
-        assertTrue(controller.uiState.value.undoRestoreText != null)
-        controller.onKeyTap(KeyAction.Backspace)
-        assertNull("Plain Backspace must clear stale undoRestoreText", controller.uiState.value.undoRestoreText)
-
-        // Password policy resets on onFinishInput
+        // Login hint auto-enables Incognito visual mode
         controller.onStartInput(
-            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
-            ImeOptionFlags.IME_ACTION_DONE,
+            InputTypeFlags.TYPE_CLASS_TEXT,
+            ImeOptionFlags.IME_ACTION_NEXT,
+            hintText = "Логин",
         )
-        assertEquals(PrivacyMode.PASSWORD_FIELD, controller.uiState.value.policy.mode)
+        assertEquals(PrivacyMode.INCOGNITO, controller.uiState.value.policy.mode)
+        assertTrue(controller.uiState.value.policy.useIncognitoTheme)
+
         controller.onFinishInput()
         assertEquals(PrivacyMode.NORMAL, controller.uiState.value.policy.mode)
     }
 
     @Test
-    fun initialSettingsApplySavedEnglishActiveLanguage() = runTest {
+    fun capsLockPersistsAndInitialSettingsApplySavedEnglish() {
         val bridge = FakeInputBridge()
         val controller = KlaviaInputController(
-            scope = this,
             suggestionEngine = StubSuggestionEngine(),
             glideDecoder = StubGlideDecoder(),
-            onWordCommitted = { _, _, _, _, _ -> },
             onSwitchSystemIme = {},
         )
         controller.attachBridge(bridge)
@@ -327,8 +241,19 @@ class KlaviaInputControllerTest {
             KlaviaSettings(
                 enabledLanguages = listOf(KeyboardLanguage.RU, KeyboardLanguage.EN),
                 activeLanguage = KeyboardLanguage.EN,
+                autoCapitalize = false,
             ),
         )
         assertEquals(KeyboardLanguage.EN, controller.uiState.value.language)
+
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+        controller.onKeyTap(KeyAction.Shift, nowMs = 100L)
+        controller.onKeyTap(KeyAction.Shift, nowMs = 250L)
+        assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+
+        controller.onKeyTap(KeyAction.Space, nowMs = 500L)
+        assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+        controller.onSuggestionTap(SuggestionCandidate("HELLO", 10.0))
+        assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
     }
 }

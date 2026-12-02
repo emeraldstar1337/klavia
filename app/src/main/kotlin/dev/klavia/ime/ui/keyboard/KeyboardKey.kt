@@ -9,17 +9,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardCapslock
 import androidx.compose.material.icons.rounded.Search
@@ -35,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,7 +41,9 @@ import dev.klavia.core.model.KeyAction
 import dev.klavia.core.model.KeySpec
 import dev.klavia.core.model.KeyVisualRole
 import dev.klavia.core.model.ShiftState
+import dev.klavia.ime.R
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
+import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -53,6 +52,7 @@ fun KeyboardKeyCell(
     isPressed: Boolean,
     shiftState: ShiftState,
     showBorders: Boolean,
+    rowHeightDp: Int,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -75,7 +75,7 @@ fun KeyboardKeyCell(
         KeyVisualRole.PRIMARY_ACTION -> colors.onPrimary
     }
 
-    // M3 pressed state layer: +10% content color over container via effects spring (no overshoot)
+    // M3 pressed state layer: +10% content color over container via effects spring (zero overshoot)
     val targetContainer = if (isPressed) {
         contentColor.copy(alpha = 0.10f).compositeOver(baseContainerColor)
     } else {
@@ -137,6 +137,7 @@ fun KeyboardKeyCell(
             shiftState = shiftState,
             contentColor = contentColor,
             hintColor = colors.onSurfaceVariant,
+            rowHeightDp = rowHeightDp,
         )
     }
 }
@@ -148,26 +149,43 @@ private fun KeyFaceContent(
     shiftState: ShiftState,
     contentColor: Color,
     hintColor: Color,
+    rowHeightDp: Int,
 ) {
+    val letterFontSp = when {
+        rowHeightDp >= 60 -> 23.sp
+        rowHeightDp >= 54 -> 21.sp
+        else -> 19.sp
+    }
+
     when (val action = key.action) {
         KeyAction.Shift -> {
-            val icon = when (shiftState) {
-                ShiftState.CAPS_LOCK -> Icons.Rounded.KeyboardCapslock
-                else -> Icons.Rounded.ArrowUpward
+            when (shiftState) {
+                ShiftState.CAPS_LOCK -> Icon(
+                    imageVector = Icons.Rounded.KeyboardCapslock,
+                    contentDescription = "Caps Lock",
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+                ShiftState.ONCE -> Icon(
+                    painter = painterResource(R.drawable.ic_shift_filled),
+                    contentDescription = "Shift активен",
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
+                ShiftState.OFF -> Icon(
+                    painter = painterResource(R.drawable.ic_shift_outline),
+                    contentDescription = "Shift",
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp),
+                )
             }
-            Icon(
-                imageVector = icon,
-                contentDescription = "Shift",
-                tint = contentColor,
-                modifier = Modifier.size(20.dp),
-            )
         }
         KeyAction.Backspace -> {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.Backspace,
                 contentDescription = "Удалить",
                 tint = contentColor,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
         KeyAction.Globe -> {
@@ -175,14 +193,16 @@ private fun KeyFaceContent(
                 imageVector = Icons.Outlined.Language,
                 contentDescription = "Сменить язык",
                 tint = contentColor,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
         KeyAction.Space -> {
             // Spacebar shows ONLY the language name (never "Инкогнито")
             Text(
                 text = key.label,
-                style = MaterialTheme.typography.labelMedium,
+                fontFamily = KlaviaGoogleSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -194,21 +214,24 @@ private fun KeyFaceContent(
                 ImeActionType.SEARCH -> Icons.Rounded.Search
                 ImeActionType.DONE -> Icons.Rounded.Check
                 ImeActionType.NEXT, ImeActionType.GO -> Icons.AutoMirrored.Rounded.ArrowForward
-                ImeActionType.ENTER -> Icons.AutoMirrored.Rounded.KeyboardReturn
+                ImeActionType.ENTER -> Icons.AutoMirrored.Rounded.ArrowForward
             }
             Icon(
                 imageVector = icon,
                 contentDescription = action.actionType.name,
                 tint = contentColor,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
         is KeyAction.SwitchLayer -> {
             Text(
                 text = key.label,
-                style = MaterialTheme.typography.labelLargeEmphasized,
+                fontFamily = KlaviaGoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
                 color = contentColor,
                 maxLines = 1,
+                softWrap = false,
             )
         }
         is KeyAction.Character -> {
@@ -216,43 +239,37 @@ private fun KeyFaceContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = key.label,
-                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = KlaviaGoogleSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
                         color = contentColor,
                         maxLines = 1,
+                        softWrap = false,
                     )
                     if (!key.secondaryLabel.isNullOrEmpty()) {
                         Text(
                             text = key.secondaryLabel!!,
-                            fontSize = 9.sp,
-                            lineHeight = 10.sp,
+                            fontFamily = KlaviaGoogleSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp,
                             color = hintColor,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
             } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (!key.secondaryLabel.isNullOrEmpty() && key.role == KeyVisualRole.LETTER) {
-                        Text(
-                            text = key.secondaryLabel!!,
-                            fontSize = 9.sp,
-                            lineHeight = 10.sp,
-                            color = hintColor.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 3.dp, end = 4.dp),
-                        )
-                    }
-                    Text(
-                        text = key.label,
-                        fontSize = if (key.role == KeyVisualRole.MODIFIER) 18.sp else 17.sp,
-                        fontWeight = if (key.role == KeyVisualRole.MODIFIER) FontWeight.SemiBold else FontWeight.Normal,
-                        color = contentColor,
-                        maxLines = 1,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
+                // Strictly clean reference keycap: large bold Google Sans centered, no corner clutter
+                Text(
+                    text = key.label,
+                    fontFamily = KlaviaGoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (key.role == KeyVisualRole.MODIFIER) 21.sp else letterFontSp,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }

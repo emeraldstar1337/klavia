@@ -17,6 +17,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +33,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 
+private enum class EmojiTab { RECENT, ALL }
+
+/**
+ * 2-tab Emoji panel per user feedback:
+ * Tab 1: Recents ("Недавние")
+ * Tab 2: Single large scrollable list of all emojis ("Все")
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EmojiPanel(
@@ -44,97 +57,171 @@ fun EmojiPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val allTabs = remember(recentEmojis, isIncognito) {
-        buildList {
-            if (!isIncognito && recentEmojis.isNotEmpty()) {
-                add(EmojiCategory(id = "recent", titleRu = "Недавние", icon = "🕒", emojis = recentEmojis))
-            }
-            addAll(EmojiData.categories)
-        }
+    var selectedTab by remember {
+        mutableStateOf(if (!isIncognito && recentEmojis.isNotEmpty()) EmojiTab.RECENT else EmojiTab.ALL)
     }
 
-    var selectedTabId by remember { mutableStateOf(allTabs.first().id) }
-    val currentCategory = allTabs.firstOrNull { it.id == selectedTabId } ?: allTabs.first()
+    val displayedEmojis = if (selectedTab == EmojiTab.RECENT) {
+        if (isIncognito) emptyList() else recentEmojis
+    } else {
+        EmojiData.allEmojis
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(panelHeightDp.dp),
+            .height((panelHeightDp + 24).dp),
     ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(8),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            items(
-                items = currentCategory.emojis,
-                key = { emoji -> "${currentCategory.id}_$emoji" },
-                contentType = { "emoji" },
-            ) { emoji ->
-                Box(
-                    modifier = Modifier
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onEmojiSelected(emoji) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(text = emoji, fontSize = 23.sp)
+        if (displayedEmojis.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isIncognito) {
+                        "В режиме Инкогнито недавние отключены"
+                    } else {
+                        "Недавние смайлики появятся здесь"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(8),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(
+                    items = displayedEmojis,
+                    key = { emoji -> "${selectedTab.name}_$emoji" },
+                    contentType = { "emoji" },
+                ) { emoji ->
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onEmojiSelected(emoji) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = emoji, fontSize = 25.sp)
+                    }
                 }
             }
         }
 
-        // Bottom M3E category strip + АБВ + Backspace
+        // Bottom strip: АБВ · [ Недавние | Все ] (M3E Connected 2-tab group) · Backspace
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(22.dp))
                     .background(colors.secondaryContainer)
                     .clickable(onClick = onBackToKeyboard)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "АБВ",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    fontFamily = KlaviaGoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
                     color = colors.onSecondaryContainer,
                 )
             }
 
+            // 2-tab M3E Connected Button Group
             Row(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                for (tab in allTabs) {
-                    val selected = tab.id == currentCategory.id
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(if (selected) 12.dp else 18.dp))
-                            .background(if (selected) colors.primaryContainer else colors.surfaceContainer)
-                            .clickable { selectedTabId = tab.id },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(text = tab.icon, fontSize = 16.sp)
-                    }
+                val recentSel = selectedTab == EmojiTab.RECENT
+                val allSel = selectedTab == EmojiTab.ALL
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(
+                            if (recentSel) {
+                                RoundedCornerShape(22.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+                            },
+                        )
+                        .background(if (recentSel) colors.primary else colors.surfaceContainerHigh)
+                        .clickable { selectedTab = EmojiTab.RECENT }
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (recentSel) Icons.Rounded.Schedule else Icons.Outlined.Schedule,
+                        contentDescription = null,
+                        tint = if (recentSel) colors.onPrimary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Недавние",
+                        fontFamily = KlaviaGoogleSans,
+                        fontWeight = if (recentSel) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = if (recentSel) colors.onPrimary else colors.onSurface,
+                        modifier = Modifier.padding(start = 5.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(
+                            if (allSel) {
+                                RoundedCornerShape(22.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 22.dp, bottomEnd = 22.dp)
+                            },
+                        )
+                        .background(if (allSel) colors.primary else colors.surfaceContainerHigh)
+                        .clickable { selectedTab = EmojiTab.ALL }
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (allSel) Icons.Rounded.EmojiEmotions else Icons.Outlined.EmojiEmotions,
+                        contentDescription = null,
+                        tint = if (allSel) colors.onPrimary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Все",
+                        fontFamily = KlaviaGoogleSans,
+                        fontWeight = if (allSel) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = if (allSel) colors.onPrimary else colors.onSurface,
+                        modifier = Modifier.padding(start = 5.dp),
+                    )
                 }
             }
 
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(22.dp))
                     .background(colors.secondaryContainer)
                     .clickable(onClick = onBackspace),
                 contentAlignment = Alignment.Center,
@@ -143,7 +230,7 @@ fun EmojiPanel(
                     imageVector = Icons.AutoMirrored.Outlined.Backspace,
                     contentDescription = "Удалить",
                     tint = colors.onSecondaryContainer,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

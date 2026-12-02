@@ -19,7 +19,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.klavia.ime.R
 import dev.klavia.ime.data.ClipboardItemModel
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -55,7 +56,7 @@ fun ClipboardPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(panelHeightDp.dp),
+            .height((panelHeightDp + 24).dp),
     ) {
         if (isDirectBootLocked) {
             Box(
@@ -83,10 +84,10 @@ fun ClipboardPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Shield,
+                        painter = painterResource(R.drawable.ic_incognito),
                         contentDescription = null,
                         tint = colors.onTertiaryContainer,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = "Инкогнито: история приостановлена, видны только закреплённые",

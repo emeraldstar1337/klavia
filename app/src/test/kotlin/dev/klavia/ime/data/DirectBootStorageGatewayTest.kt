@@ -1,7 +1,6 @@
 package dev.klavia.ime.data
 
 import dev.klavia.core.model.InputPolicy
-import dev.klavia.core.model.KeyboardLanguage
 import dev.klavia.core.model.PrivacyMode
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -12,52 +11,8 @@ import org.junit.Test
 class DirectBootStorageGatewayTest {
 
     private class InMemoryPersonalStore : PersonalStore {
-        val words = mutableMapOf<Pair<String, KeyboardLanguage>, Pair<Int, Int>>() // (word, lang) -> (freq, confirmCount)
-        val bigrams = mutableMapOf<Pair<String, KeyboardLanguage>, MutableList<String>>()
         val clips = mutableListOf<ClipboardItemModel>()
         val emojis = mutableListOf<String>()
-
-        override suspend fun upsertUserWord(word: String, language: KeyboardLanguage, explicitConfirm: Boolean) {
-            val key = word.lowercase() to language
-            val (freq, count) = words[key] ?: (120 to 0)
-            val nextCount = if (explicitConfirm) maxOf(count + 1, 2) else count + 1
-            words[key] = (minOf(255, freq + 10)) to nextCount
-        }
-
-        override suspend fun upsertUserBigram(prevWord: String, nextWord: String, language: KeyboardLanguage) {
-            val list = bigrams.getOrPut(prevWord.lowercase() to language) { mutableListOf() }
-            list.remove(nextWord)
-            list.add(0, nextWord)
-        }
-
-        override fun queryConfirmedPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<Pair<String, Int>> =
-            words.entries
-                .filter { (k, v) -> k.second == language && v.second >= 2 && k.first.startsWith(prefix.lowercase()) }
-                .sortedByDescending { it.value.first }
-                .take(limit)
-                .map { it.key.first to it.value.first }
-
-        override fun queryConfirmedExact(word: String, language: KeyboardLanguage): Pair<String, Int>? {
-            val entry = words[word.lowercase() to language] ?: return null
-            return if (entry.second >= 2) word.lowercase() to entry.first else null
-        }
-
-        override fun queryNextWords(prevWord: String, language: KeyboardLanguage, limit: Int): List<String> =
-            bigrams[prevWord.lowercase() to language].orEmpty().take(limit)
-
-        override suspend fun getAllUserWords(): List<UserWordRecord> =
-            words.entries.filter { it.value.second >= 2 }.map {
-                UserWordRecord(id = 0, word = it.key.first, language = it.key.second, frequency = it.value.first)
-            }
-
-        override suspend fun deleteUserWord(word: String, language: KeyboardLanguage) {
-            words.remove(word.lowercase() to language)
-        }
-
-        override suspend fun clearUserDictionary() {
-            words.clear()
-            bigrams.clear()
-        }
 
         override suspend fun insertClipboardItem(text: String, nowMs: Long, maxItems: Int, retentionHours: Int) {
             clips.removeAll { it.text == text && !it.isPinned }
@@ -132,24 +87,21 @@ class DirectBootStorageGatewayTest {
             },
         )
 
-        // While device is in Direct Boot (BFU), storeFactory must NEVER be called
         assertFalse(gateway.isUnlocked.value)
-        gateway.recordCommittedWord("секрет", null, KeyboardLanguage.RU, explicitConfirm = true, policy = normalPolicy)
         gateway.recordClipboardItem("copied", isSensitive = false, policy = normalPolicy, nowMs = 1000L)
-        assertEquals(emptyList<ClipboardItemModel>(), gateway.getClipboardItems(normalPolicy))
+        assertEquals(emptyList<ClipboardItemModel>(), gateway.getClipboardItems(normalPolicy, nowMs = 2000L))
         assertEquals(0, factoryCalls)
 
-        // Once user unlocks, store becomes active
         unlocked = true
         gateway.onUserUnlocked()
         assertTrue(gateway.isUnlocked.value)
-        gateway.recordCommittedWord("привет", null, KeyboardLanguage.RU, explicitConfirm = true, policy = normalPolicy)
+        gateway.recordRecentEmoji("😀", policy = normalPolicy)
         assertEquals(1, factoryCalls)
-        assertTrue(gateway.lookupPrefix("прив", KeyboardLanguage.RU).any { it.word == "привет" })
+        assertEquals(listOf("😀"), gateway.getRecentEmojis(normalPolicy))
     }
 
     @Test
-    fun incognitoAndSensitiveFlagsBlockClipboardAndLearningWritesAndMaskUnpinnedReads() = runTest {
+    fun incognitoAndSensitiveFlagsBlockClipboardAndRecentEmojiWritesAndMaskUnpinnedReads() = runTest {
         val store = InMemoryPersonalStore()
         val gateway = DirectBootStorageGateway(
             isUserUnlockedProvider = { true },
@@ -159,16 +111,13 @@ class DirectBootStorageGatewayTest {
         gateway.recordClipboardItem("regular clip", isSensitive = false, policy = normalPolicy, nowMs = 1000L)
         gateway.recordClipboardItem("otp 948201", isSensitive = true, policy = normalPolicy, nowMs = 2000L)
         gateway.recordClipboardItem("secret incog", isSensitive = false, policy = incognitoPolicy, nowMs = 3000L)
+        gateway.recordRecentEmoji("🔥", policy = incognitoPolicy)
 
         val visibleNormal = gateway.getClipboardItems(normalPolicy, nowMs = 4000L)
         assertEquals(listOf("regular clip"), visibleNormal.map { it.text })
 
-        // In incognito, unpinned history is masked
         val visibleIncog = gateway.getClipboardItems(incognitoPolicy, nowMs = 4000L)
         assertTrue("Unpinned clipboard items must not surface in Incognito", visibleIncog.isEmpty())
-
-        // Learning blocked in incognito
-        gateway.recordCommittedWord("тайноеслово", null, KeyboardLanguage.RU, explicitConfirm = true, policy = incognitoPolicy)
-        assertTrue(gateway.lookupPrefix("тайн", KeyboardLanguage.RU).isEmpty())
+        assertTrue("Recent emojis must not record in Incognito", gateway.getRecentEmojis(normalPolicy).isEmpty())
     }
 }
