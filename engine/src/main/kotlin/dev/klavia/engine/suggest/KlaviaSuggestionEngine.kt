@@ -189,38 +189,27 @@ class KlaviaSuggestionEngine(
         hideOffensive: Boolean,
         maxResults: Int,
     ): SuggestionResult {
+        if (previousWord.isNullOrBlank()) {
+            // Keep idle empty fields clear so the 5-icon M3E toolbar & Android 11+ Inline Autofill appear
+            return SuggestionResult(candidates = emptyList(), shouldAutoCorrect = false)
+        }
+
         val list = ArrayList<SuggestionCandidate>(maxResults)
         val seen = HashSet<String>()
 
-        if (!previousWord.isNullOrBlank()) {
-            if (allowUserHistory) {
-                for (w in userDictionary.nextWords(previousWord, language, limit = maxResults)) {
-                    if (seen.add(w.lowercase())) {
-                        list += SuggestionCandidate(word = w, score = 10.0)
-                    }
-                }
-            }
-            for (edge in dict.bigramsAfter(previousWord)) {
-                if (list.size >= maxResults) break
-                if (hideOffensive && dict.isOffensive(edge.nextWordId)) continue
-                val w = dict.words[edge.nextWordId]
+        if (allowUserHistory) {
+            for (w in userDictionary.nextWords(previousWord, language, limit = maxResults)) {
                 if (seen.add(w.lowercase())) {
-                    list += SuggestionCandidate(word = w, score = edge.weight / 25.0)
+                    list += SuggestionCandidate(word = w, score = 10.0)
                 }
             }
         }
-
-        if (list.size < maxResults) {
-            val defaults = if (language == KeyboardLanguage.RU) {
-                listOf("Привет", "Как", "Спасибо")
-            } else {
-                listOf("I", "The", "Thanks")
-            }
-            for (w in defaults) {
-                if (list.size >= maxResults) break
-                if (seen.add(w.lowercase())) {
-                    list += SuggestionCandidate(word = w, score = 1.0)
-                }
+        for (edge in dict.bigramsAfter(previousWord)) {
+            if (list.size >= maxResults) break
+            if (hideOffensive && dict.isOffensive(edge.nextWordId)) continue
+            val w = dict.words[edge.nextWordId]
+            if (seen.add(w.lowercase())) {
+                list += SuggestionCandidate(word = w, score = edge.weight / 25.0)
             }
         }
 

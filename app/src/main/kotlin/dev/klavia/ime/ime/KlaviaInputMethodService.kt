@@ -36,13 +36,13 @@ import dev.klavia.engine.glide.Shark2GlideDecoder
 import dev.klavia.engine.suggest.KlaviaSuggestionEngine
 import dev.klavia.ime.data.ClipboardItemModel
 import dev.klavia.ime.data.DirectBootStorageGateway
-import dev.klavia.ime.data.KlaviaDatabase
+import dev.klavia.ime.data.KlaviaStorageProvider
 import dev.klavia.ime.data.PreferencesRepository
-import dev.klavia.ime.data.RoomPersonalStore
 import dev.klavia.ime.settings.SettingsActivity
 import dev.klavia.ime.ui.keyboard.KlaviaKeyboardRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +74,7 @@ class KlaviaInputMethodService :
 
     private val clipboardItemsFlow = MutableStateFlow<List<ClipboardItemModel>>(emptyList())
     private val recentEmojisFlow = MutableStateFlow<List<String>>(emptyList())
+    private var auxRefreshJob: Job? = null
 
     private var unlockReceiverRegistered = false
     private val userUnlockReceiver = object : BroadcastReceiver() {
@@ -94,11 +95,7 @@ class KlaviaInputMethodService :
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         prefsRepository = PreferencesRepository(this, serviceScope)
 
-        val userManager = getSystemService(UserManager::class.java)
-        storageGateway = DirectBootStorageGateway(
-            isUserUnlockedProvider = { userManager?.isUserUnlocked != false },
-            storeFactory = { RoomPersonalStore(KlaviaDatabase.create(applicationContext)) },
-        )
+        storageGateway = KlaviaStorageProvider.storageGateway(this)
 
         if (!storageGateway.isUnlocked.value) {
             val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
@@ -114,6 +111,9 @@ class KlaviaInputMethodService :
         dictionaryRepository = AssetDictionaryRepository(this, serviceScope)
         val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, storageGateway)
         val glideDecoder = Shark2GlideDecoder(dictionaryRepository, storageGateway)
+        dictionaryRepository.startPreload { lang, geo ->
+            glideDecoder.warmUp(lang, geo)
+        }
 
         controller = KlaviaInputController(
             scope = serviceScope,
@@ -329,7 +329,8 @@ class KlaviaInputMethodService :
     }
 
     private fun refreshAuxiliaryData() {
-        serviceScope.launch {
+        auxRefreshJob?.cancel()
+        auxRefreshJob = serviceScope.launch {
             val policy = controller.uiState.value.policy
             val retention = prefsRepository.settings.value.clipboardRetentionHours
             clipboardItemsFlow.value = storageGateway.getClipboardItems(policy, retentionHours = retention)

@@ -79,6 +79,7 @@ class KlaviaInputController(
 
     private var bridge: InputConnectionBridge? = null
     private var settings: KlaviaSettings = KlaviaSettings()
+    private var hasAppliedInitialSettings: Boolean = false
     private var currentInputType: Int = 0
     private var currentImeOptions: Int = 0
     private var autoCapMode: AutoCapMode = AutoCapMode.SENTENCES
@@ -105,12 +106,14 @@ class KlaviaInputController(
 
     fun updateSettings(newSettings: KlaviaSettings) {
         val prevShowNum = settings.showNumberRow
+        val isInitialLoad = !hasAppliedInitialSettings
+        hasAppliedInitialSettings = true
         settings = newSettings
         _uiState.update { state ->
-            val validLang = if (state.language in newSettings.enabledLanguages) {
-                state.language
-            } else {
-                newSettings.activeLanguage
+            val validLang = when {
+                isInitialLoad && newSettings.activeLanguage in newSettings.enabledLanguages -> newSettings.activeLanguage
+                state.language in newSettings.enabledLanguages -> state.language
+                else -> newSettings.activeLanguage
             }
             val nextSuggestions = if (!newSettings.showSuggestions || !state.policy.allowSuggestions) {
                 emptyList()
@@ -173,8 +176,12 @@ class KlaviaInputController(
         bridge?.finishComposingText()
         lastAutoCorrection = null
         lastGlidedWord = null
+        currentInputType = 0
+        currentImeOptions = 0
+        val resetPolicy = InputPolicyResolver.resolve(0, 0, _uiState.value.manualIncognito).policy
         _uiState.update {
             it.copy(
+                policy = resetPolicy,
                 composingWord = "",
                 suggestions = emptyList(),
                 shouldAutoCorrect = false,
@@ -268,7 +275,11 @@ class KlaviaInputController(
             }
         }
 
-        val nextShift = computeAutoCapShift(state.layer)
+        val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShift(state.layer)
+        }
         _uiState.update {
             it.copy(
                 composingWord = "",
@@ -346,7 +357,7 @@ class KlaviaInputController(
         if (before.isEmpty()) return
 
         var cut = before.length
-        while (cut > 0 && before[cut - 1] == ' ') cut--
+        while (cut > 0 && before[cut - 1].isWhitespace()) cut--
         while (cut > 0 && !before[cut - 1].isWhitespace()) cut--
         val deleteLen = before.length - cut
         if (deleteLen <= 0) return
@@ -473,7 +484,11 @@ class KlaviaInputController(
         } else {
             state.layer
         }
-        val nextShift = computeAutoCapShift(nextLayer)
+        val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK && nextLayer == KeyboardLayer.LETTERS) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShift(nextLayer)
+        }
 
         _uiState.update {
             it.copy(
@@ -555,10 +570,15 @@ class KlaviaInputController(
             ic.deleteSurroundingText(deleteUnits, 0)
         }
 
-        val nextShift = computeAutoCapShift(state.layer)
+        val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShift(state.layer)
+        }
         _uiState.update {
             it.copy(
                 shiftState = nextShift,
+                undoRestoreText = null,
                 layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
             )
         }

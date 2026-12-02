@@ -41,6 +41,12 @@ class Shark2GlideDecoder(
 
     private val indexCache = ConcurrentHashMap<KeyboardLanguage, LanguageTemplateIndex>()
 
+    /** Pre-warms template buckets asynchronously on a background thread. */
+    fun warmUp(language: KeyboardLanguage, geometry: LayoutGeometry) {
+        val dict = dictionaryRepository.dictionaryFor(language) ?: return
+        indexCache.getOrPut(language) { buildIndex(dict, geometry) }
+    }
+
     override fun decode(
         points: List<GlidePoint>,
         previousWord: String?,
@@ -128,7 +134,7 @@ class Shark2GlideDecoder(
     }
 
     private fun buildIndex(dict: StaticDictionary, geometry: LayoutGeometry): LanguageTemplateIndex {
-        val maxIndexedWords = minOf(dict.size, 40_000)
+        val maxIndexedWords = minOf(dict.size, 25_000)
         val map = HashMap<Int, MutableList<WordTemplate>>(1024)
         for (id in 0 until maxIndexedWords) {
             val folded = dict.foldedWords[id]

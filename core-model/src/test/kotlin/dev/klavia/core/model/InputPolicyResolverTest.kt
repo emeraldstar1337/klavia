@@ -120,4 +120,31 @@ class InputPolicyResolverTest {
         assertTrue(uri.preferLatin)
         assertEquals(ImeActionType.GO, uri.imeAction)
     }
+
+    @Test
+    fun emailAndUriNormalFieldsKeepPersonalClipboardReadableAndManualIncognitoStaysDarkOnPassword() {
+        val email = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            imeOptions = ImeOptionFlags.IME_ACTION_NEXT,
+            manualIncognito = false,
+        )
+        assertTrue("Email field must allow reading clipboard/recent emojis", email.policy.allowPersonalRead)
+        assertFalse("Email field must disable T9 suggestions", email.policy.allowSuggestions)
+        assertFalse(email.policy.useIncognitoTheme)
+
+        val uri = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_URI,
+            imeOptions = ImeOptionFlags.IME_ACTION_GO,
+            manualIncognito = false,
+        )
+        assertTrue("URI field must allow reading clipboard/recent emojis", uri.policy.allowPersonalRead)
+
+        val passwordWithManualIncognito = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
+            imeOptions = ImeOptionFlags.IME_ACTION_DONE,
+            manualIncognito = true,
+        )
+        assertEquals(PrivacyMode.PASSWORD_FIELD, passwordWithManualIncognito.policy.mode)
+        assertTrue("Manual incognito should stay dark on password fields", passwordWithManualIncognito.policy.useIncognitoTheme)
+    }
 }

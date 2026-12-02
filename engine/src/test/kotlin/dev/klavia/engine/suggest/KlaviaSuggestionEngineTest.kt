@@ -164,4 +164,32 @@ class KlaviaSuggestionEngineTest {
             filtered.candidates.any { it.word.equals(offensiveWord, ignoreCase = true) },
         )
     }
+
+    @Test
+    fun shortPrefixCompletionsReturnTopFrequencyWordsAcrossFullRange() {
+        val engine = buildEngine()
+
+        val ruPr = engine.suggest("пр", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue(
+            "Expected 'привет' or 'просто' for 'пр', got ${ruPr.candidates.map { it.word }}",
+            ruPr.candidates.any { it.word == "привет" || it.word == "просто" },
+        )
+
+        val enT = engine.suggest("t", null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertTrue(
+            "Expected 'the' for 't', got ${enT.candidates.map { it.word }}",
+            enT.candidates.any { it.word == "the" },
+        )
+    }
+
+    @Test
+    fun emptyComposingWithoutPreviousWordReturnsEmptySoIdleToolbarAndAutofillShow() {
+        val engine = buildEngine()
+
+        val ruIdle = engine.suggest("", previousWord = null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertTrue("Idle field with no previous word must return empty suggestions", ruIdle.candidates.isEmpty())
+
+        val enIdle = engine.suggest("", previousWord = null, KeyboardLanguage.EN, allowUserHistory = true, hideOffensive = true)
+        assertTrue("Idle field with no previous word must return empty suggestions", enIdle.candidates.isEmpty())
+    }
 }

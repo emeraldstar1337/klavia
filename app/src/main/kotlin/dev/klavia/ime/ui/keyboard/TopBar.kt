@@ -67,6 +67,7 @@ private enum class TopBarVisualMode {
 @Composable
 fun KlaviaTopBar(
     suggestions: List<SuggestionCandidate>,
+    isComposing: Boolean,
     inlineAutofillViews: List<View>,
     undoRestoreText: String?,
     showSuggestionsEnabled: Boolean,
@@ -84,7 +85,7 @@ fun KlaviaTopBar(
     val motion = MaterialTheme.motionScheme
     val mode = when {
         !undoRestoreText.isNullOrEmpty() -> TopBarVisualMode.UNDO_RESTORE
-        inlineAutofillViews.isNotEmpty() && suggestions.isEmpty() && !toolbarExpanded -> TopBarVisualMode.INLINE_AUTOFILL
+        inlineAutofillViews.isNotEmpty() && !isComposing && !toolbarExpanded -> TopBarVisualMode.INLINE_AUTOFILL
         showSuggestionsEnabled && suggestions.isNotEmpty() && !toolbarExpanded && activePanel == ActivePanel.KEYBOARD ->
             TopBarVisualMode.SUGGESTIONS
         else -> TopBarVisualMode.ICON_TOOLBAR

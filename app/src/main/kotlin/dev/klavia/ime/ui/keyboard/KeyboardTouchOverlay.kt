@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,13 +17,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,13 +37,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import dev.klavia.core.model.KeyAction
 import dev.klavia.core.model.KeySpec
 import dev.klavia.core.model.KeyVisualRole
@@ -54,22 +55,95 @@ import dev.klavia.engine.dict.GlidePoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private data class KeyHitBox(
+internal data class KeyHitBox(
     val key: KeySpec,
     val rect: Rect,
 )
+
+/**
+ * Tracks active key bounds synchronized strictly with the current [KeyboardLayout].
+ * Prunes stale key rectangles on language/layer/number-row switches and always resolves
+ * the live [KeySpec] (including Shift uppercase updates even when bounds don't change).
+ */
+internal class KeyHitBoxRegistry {
+    private val boundsById = HashMap<String, Rect>(64)
+    private var keysById: Map<String, KeySpec> = emptyMap()
+
+    fun syncLayout(layout: KeyboardLayout) {
+        val nextKeys = HashMap<String, KeySpec>(64)
+        for (row in layout.rows) {
+            for (key in row) {
+                nextKeys[key.id] = key
+            }
+        }
+        keysById = nextKeys
+        boundsById.keys.retainAll(nextKeys.keys)
+    }
+
+    fun updateBounds(keyId: String, rect: Rect) {
+        if (keysById.containsKey(keyId)) {
+            boundsById[keyId] = rect
+        }
+    }
+
+    fun letterBoundsVerticalRange(): Pair<Float, Float>? {
+        var minY = Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var found = false
+        for ((id, rect) in boundsById) {
+            val spec = keysById[id] ?: continue
+            val isLetter = spec.role == KeyVisualRole.LETTER &&
+                (spec.action as? KeyAction.Character)?.text?.firstOrNull()?.isLetter() == true
+            if (isLetter) {
+                if (rect.top < minY) minY = rect.top
+                if (rect.bottom > maxY) maxY = rect.bottom
+                found = true
+            }
+        }
+        return if (found) minY to maxY else null
+    }
+
+    fun hitTest(pos: Offset, maxGapPx: Float): KeyHitBox? {
+        for ((id, rect) in boundsById) {
+            val spec = keysById[id] ?: continue
+            if (rect.contains(pos)) return KeyHitBox(spec, rect)
+        }
+        var bestSpec: KeySpec? = null
+        var bestRect: Rect? = null
+        var bestDist = Float.MAX_VALUE
+        for ((id, rect) in boundsById) {
+            val spec = keysById[id] ?: continue
+            val cx = pos.x.coerceIn(rect.left, rect.right)
+            val cy = pos.y.coerceIn(rect.top, rect.bottom)
+            val d = hypot(pos.x - cx, pos.y - cy)
+            if (d < bestDist) {
+                bestDist = d
+                bestSpec = spec
+                bestRect = rect
+            }
+        }
+        return if (bestSpec != null && bestRect != null && bestDist <= maxGapPx) {
+            KeyHitBox(bestSpec, bestRect)
+        } else {
+            null
+        }
+    }
+}
 
 private data class LongPressPopupState(
     val anchorKey: KeySpec,
     val anchorRect: Rect,
     val options: List<String>,
     val selectedIndex: Int,
+    val stripLeftPx: Float,
+    val stripWidthPx: Float,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -97,7 +171,9 @@ fun KeyboardGridWithGestures(
     val motion = MaterialTheme.motionScheme
     val colors = MaterialTheme.colorScheme
 
-    val hitBoxes = remember { HashMap<String, KeyHitBox>(64) }
+    val hitBoxRegistry = remember { KeyHitBoxRegistry() }
+    SideEffect { hitBoxRegistry.syncLayout(layout) }
+
     var gridSize by remember { mutableStateOf(IntSize.Zero) }
     var gridOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
@@ -112,37 +188,31 @@ fun KeyboardGridWithGestures(
         if (layout.layer == KeyboardLayer.LETTERS) LayoutGeometry.fromLayout(layout) else null
     }
 
+    // Read latest state & callbacks inside pointerInput(Unit) without restarting mid-gesture!
+    val latestLayout by rememberUpdatedState(layout)
+    val latestGeometry by rememberUpdatedState(layoutGeometry)
+    val latestGlideEnabled by rememberUpdatedState(glideEnabled)
+    val latestSpacebarCursor by rememberUpdatedState(spacebarCursorEnabled)
+    val latestBackspaceSwipe by rememberUpdatedState(backspaceSwipeEnabled)
+    val latestOnKeyTap by rememberUpdatedState(onKeyTap)
+    val latestOnLongPressAlt by rememberUpdatedState(onLongPressAlternate)
+    val latestOnGlobeLongPress by rememberUpdatedState(onGlobeLongPress)
+    val latestOnGlideComplete by rememberUpdatedState(onGlideComplete)
+    val latestOnSpacebarCursorMove by rememberUpdatedState(onSpacebarCursorMove)
+    val latestOnBackspaceSwipeDelete by rememberUpdatedState(onBackspaceSwipeDeleteWord)
+    val latestOnHapticTick by rememberUpdatedState(onHapticTick)
+
     val touchSlopPx = with(density) { 10.dp.toPx() }
+    val maxGapPx = with(density) { 16.dp.toPx() }
     val cursorStepPx = with(density) { 14.dp.toPx() }
     val backspaceStepPx = with(density) { 36.dp.toPx() }
-    val popupItemWidthPx = with(density) { 38.dp.toPx() }
-
-    fun hitTest(pos: Offset): KeyHitBox? {
-        // Exact bounds match first
-        for (hb in hitBoxes.values) {
-            if (hb.rect.contains(pos)) return hb
-        }
-        // Nearest key fallback within tight margin for gap taps
-        var best: KeyHitBox? = null
-        var bestDist = Float.MAX_VALUE
-        for (hb in hitBoxes.values) {
-            val cx = pos.x.coerceIn(hb.rect.left, hb.rect.right)
-            val cy = pos.y.coerceIn(hb.rect.top, hb.rect.bottom)
-            val d = hypot(pos.x - cx, pos.y - cy)
-            if (d < bestDist) {
-                bestDist = d
-                best = hb
-            }
-        }
-        return if (bestDist <= with(density) { 16.dp.toPx() }) best else null
-    }
+    val popupItemWidthPx = with(density) { 44.dp.toPx() }
+    val popupPadPx = with(density) { 12.dp.toPx() }
 
     fun toNormalizedGlidePoint(pos: Offset): GlidePoint {
-        val letterBoxes = hitBoxes.values.filter {
-            it.key.role == KeyVisualRole.LETTER && (it.key.action as? KeyAction.Character)?.text?.firstOrNull()?.isLetter() == true
-        }
-        val minY = letterBoxes.minOfOrNull { it.rect.top } ?: 0f
-        val maxY = letterBoxes.maxOfOrNull { it.rect.bottom } ?: gridSize.height.toFloat().coerceAtLeast(1f)
+        val range = hitBoxRegistry.letterBoundsVerticalRange()
+        val minY = range?.first ?: 0f
+        val maxY = range?.second ?: gridSize.height.toFloat().coerceAtLeast(1f)
         val w = gridSize.width.toFloat().coerceAtLeast(1f)
         val h = (maxY - minY).coerceAtLeast(1f)
         return GlidePoint(
@@ -166,224 +236,252 @@ fun KeyboardGridWithGestures(
                 gridSize = coords.size
                 gridOriginInRoot = coords.positionInRoot()
             }
-            .pointerInput(
-                layout,
-                glideEnabled,
-                spacebarCursorEnabled,
-                backspaceSwipeEnabled,
-            ) {
-                var activeMode: GestureMode = GestureMode.IDLE
-                var primaryPointerId: PointerId? = null
-                var startPos = Offset.Zero
-                var startBox: KeyHitBox? = null
-                var lastStepX = 0f
-                var glideVisitedKeys = HashSet<String>()
-                val rawGlideNorm = ArrayList<GlidePoint>(64)
-                var longPressJob: Job? = null
-                var repeatBackspaceJob: Job? = null
+            .pointerInput(Unit) {
+                coroutineScope {
+                    val pointerScope = this
+                    var activeMode: GestureMode = GestureMode.IDLE
+                    var primaryPointerId: PointerId? = null
+                    var startPos = Offset.Zero
+                    var startBox: KeyHitBox? = null
+                    var lastStepX = 0f
+                    val rawGlideNorm = ArrayList<GlidePoint>(64)
+                    var longPressJob: Job? = null
+                    var repeatBackspaceJob: Job? = null
 
-                fun cancelTimers() {
-                    longPressJob?.cancel()
-                    longPressJob = null
-                    repeatBackspaceJob?.cancel()
-                    repeatBackspaceJob = null
-                }
+                    fun cancelTimers() {
+                        longPressJob?.cancel()
+                        longPressJob = null
+                        repeatBackspaceJob?.cancel()
+                        repeatBackspaceJob = null
+                    }
 
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        for (change in event.changes) {
-                            val id = change.id
-                            val pos = change.position
+                    try {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                for (change in event.changes) {
+                                    val id = change.id
+                                    val pos = change.position
 
-                            // DOWN
-                            if (change.pressed && !change.previousPressed) {
-                                val hit = hitTest(pos)
-                                if (hit != null) {
-                                    // Multi-touch rollover: commit previous held letter key immediately
-                                    if (primaryPointerId != null && primaryPointerId != id && activeMode == GestureMode.TAP) {
-                                        val prevBox = startBox
-                                        if (prevBox != null && prevBox.key.role == KeyVisualRole.LETTER) {
+                                    // DOWN
+                                    if (change.pressed && !change.previousPressed) {
+                                        // Ignore stray second finger while an active continuous gesture is running
+                                        if (primaryPointerId != null &&
+                                            activeMode != GestureMode.IDLE &&
+                                            activeMode != GestureMode.TAP
+                                        ) {
+                                            change.consume()
+                                            continue
+                                        }
+
+                                        val hit = hitBoxRegistry.hitTest(pos, maxGapPx)
+                                        if (hit != null) {
+                                            // Multi-touch rollover (including Shift+letter chords): commit previous held key
+                                            if (primaryPointerId != null && primaryPointerId != id && activeMode == GestureMode.TAP) {
+                                                val prevBox = startBox
+                                                if (prevBox != null &&
+                                                    (prevBox.key.role == KeyVisualRole.LETTER ||
+                                                        prevBox.key.role == KeyVisualRole.SHIFT_TOGGLE ||
+                                                        prevBox.key.role == KeyVisualRole.MODIFIER)
+                                                ) {
+                                                    cancelTimers()
+                                                    latestOnKeyTap(prevBox.key.action)
+                                                    pressedKeyIds.remove(primaryPointerId)
+                                                }
+                                            }
+
+                                            // Re-read hit after possible Shift rollover updated layout specs
+                                            val liveHit = hitBoxRegistry.hitTest(pos, maxGapPx) ?: hit
+                                            primaryPointerId = id
+                                            startPos = pos
+                                            startBox = liveHit
+                                            lastStepX = pos.x
+                                            activeMode = GestureMode.TAP
+                                            pressedKeyIds[id] = liveHit.key.id
+                                            activeLetterPopup = if (liveHit.key.role == KeyVisualRole.LETTER) liveHit else null
+                                            longPressPopup = null
+                                            latestOnHapticTick(false)
+
                                             cancelTimers()
-                                            onKeyTap(prevBox.key.action)
-                                            pressedKeyIds.remove(primaryPointerId)
-                                        }
-                                    }
-
-                                    primaryPointerId = id
-                                    startPos = pos
-                                    startBox = hit
-                                    lastStepX = pos.x
-                                    activeMode = GestureMode.TAP
-                                    pressedKeyIds[id] = hit.key.id
-                                    activeLetterPopup = if (hit.key.role == KeyVisualRole.LETTER) hit else null
-                                    longPressPopup = null
-                                    onHapticTick(false)
-
-                                    cancelTimers()
-                                    when (hit.key.action) {
-                                        KeyAction.Backspace -> {
-                                            repeatBackspaceJob = scope.launch {
-                                                delay(360L)
-                                                while (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                    onKeyTap(KeyAction.Backspace)
-                                                    onHapticTick(false)
-                                                    delay(65L)
+                                            when (liveHit.key.action) {
+                                                KeyAction.Backspace -> {
+                                                    repeatBackspaceJob = pointerScope.launch {
+                                                        delay(360L)
+                                                        while (activeMode == GestureMode.TAP && primaryPointerId == id) {
+                                                            latestOnKeyTap(KeyAction.Backspace)
+                                                            latestOnHapticTick(false)
+                                                            delay(65L)
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                        }
-                                        KeyAction.Globe -> {
-                                            longPressJob = scope.launch {
-                                                delay(360L)
-                                                if (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                    activeMode = GestureMode.CONSUMED
-                                                    onHapticTick(true)
-                                                    onGlobeLongPress()
+                                                KeyAction.Globe -> {
+                                                    longPressJob = pointerScope.launch {
+                                                        delay(360L)
+                                                        if (activeMode == GestureMode.TAP && primaryPointerId == id) {
+                                                            activeMode = GestureMode.CONSUMED
+                                                            latestOnHapticTick(true)
+                                                            latestOnGlobeLongPress()
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                        }
-                                        else -> {
-                                            if (hit.key.alternates.isNotEmpty()) {
-                                                longPressJob = scope.launch {
-                                                    delay(320L)
-                                                    if (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                        activeMode = GestureMode.LONG_PRESS_POPUP
-                                                        activeLetterPopup = null
-                                                        onHapticTick(true)
-                                                        longPressPopup = LongPressPopupState(
-                                                            anchorKey = hit.key,
-                                                            anchorRect = hit.rect,
-                                                            options = hit.key.alternates,
-                                                            selectedIndex = 0,
-                                                        )
+                                                else -> {
+                                                    if (liveHit.key.alternates.isNotEmpty()) {
+                                                        longPressJob = pointerScope.launch {
+                                                            delay(320L)
+                                                            if (activeMode == GestureMode.TAP && primaryPointerId == id) {
+                                                                activeMode = GestureMode.LONG_PRESS_POPUP
+                                                                activeLetterPopup = null
+                                                                latestOnHapticTick(true)
+                                                                val opts = liveHit.key.alternates
+                                                                val stripW = popupItemWidthPx * opts.size + popupPadPx
+                                                                val stripLeft = (liveHit.rect.center.x - stripW / 2f)
+                                                                    .coerceIn(4f, (gridSize.width - stripW - 4f).coerceAtLeast(4f))
+                                                                val initialIdx = (((pos.x - stripLeft) / stripW) * opts.size)
+                                                                    .toInt()
+                                                                    .coerceIn(0, opts.lastIndex)
+                                                                longPressPopup = LongPressPopupState(
+                                                                    anchorKey = liveHit.key,
+                                                                    anchorRect = liveHit.rect,
+                                                                    options = opts,
+                                                                    selectedIndex = initialIdx,
+                                                                    stripLeftPx = stripLeft,
+                                                                    stripWidthPx = stripW,
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                                change.consume()
-                            } else if (change.pressed && id == primaryPointerId) {
-                                // MOVE
-                                val dx = pos.x - startPos.x
-                                val dy = pos.y - startPos.y
-                                val moved = hypot(dx, dy)
-                                val sb = startBox
+                                        change.consume()
+                                    } else if (change.pressed && id == primaryPointerId) {
+                                        // MOVE
+                                        val dx = pos.x - startPos.x
+                                        val dy = pos.y - startPos.y
+                                        val moved = hypot(dx, dy)
+                                        val sb = startBox
 
-                                when (activeMode) {
-                                    GestureMode.TAP -> {
-                                        if (sb != null && moved > touchSlopPx) {
-                                            when {
-                                                sb.key.action == KeyAction.Space && spacebarCursorEnabled && abs(dx) > abs(dy) -> {
-                                                    cancelTimers()
-                                                    activeMode = GestureMode.SPACEBAR_CURSOR
-                                                    lastStepX = pos.x
+                                        when (activeMode) {
+                                            GestureMode.TAP -> {
+                                                if (sb != null && moved > touchSlopPx) {
+                                                    val isStartAlphaLetter = sb.key.role == KeyVisualRole.LETTER &&
+                                                        (sb.key.action as? KeyAction.Character)?.text?.firstOrNull()?.isLetter() == true
+                                                    when {
+                                                        sb.key.action == KeyAction.Space && latestSpacebarCursor && abs(dx) > abs(dy) -> {
+                                                            cancelTimers()
+                                                            activeMode = GestureMode.SPACEBAR_CURSOR
+                                                            lastStepX = pos.x
+                                                        }
+                                                        sb.key.action == KeyAction.Backspace && latestBackspaceSwipe && dx < -touchSlopPx -> {
+                                                            cancelTimers()
+                                                            activeMode = GestureMode.BACKSPACE_SWIPE
+                                                            lastStepX = pos.x
+                                                        }
+                                                        isStartAlphaLetter &&
+                                                            latestGlideEnabled &&
+                                                            latestLayout.layer == KeyboardLayer.LETTERS -> {
+                                                            val curHit = hitBoxRegistry.hitTest(pos, maxGapPx)
+                                                            if (curHit != null && curHit.key.id != sb.key.id) {
+                                                                cancelTimers()
+                                                                activeMode = GestureMode.GLIDE
+                                                                activeLetterPopup = null
+                                                                rawGlideNorm.clear()
+                                                                rawGlideNorm.add(toNormalizedGlidePoint(startPos))
+                                                                rawGlideNorm.add(toNormalizedGlidePoint(pos))
+                                                                glideTrailPoints.clear()
+                                                                glideTrailPoints.add(startPos)
+                                                                glideTrailPoints.add(pos)
+                                                                scope.launch { glideAlpha.snapTo(1f) }
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                                sb.key.action == KeyAction.Backspace && backspaceSwipeEnabled && dx < -touchSlopPx -> {
-                                                    cancelTimers()
-                                                    activeMode = GestureMode.BACKSPACE_SWIPE
-                                                    lastStepX = pos.x
+                                            }
+                                            GestureMode.LONG_PRESS_POPUP -> {
+                                                val lp = longPressPopup
+                                                if (lp != null && lp.options.isNotEmpty()) {
+                                                    val frac = ((pos.x - lp.stripLeftPx) / lp.stripWidthPx.coerceAtLeast(1f))
+                                                    val nextIdx = (frac * lp.options.size).toInt().coerceIn(0, lp.options.lastIndex)
+                                                    if (nextIdx != lp.selectedIndex) {
+                                                        longPressPopup = lp.copy(selectedIndex = nextIdx)
+                                                        latestOnHapticTick(false)
+                                                    }
                                                 }
-                                                sb.key.role == KeyVisualRole.LETTER &&
-                                                    glideEnabled &&
-                                                    layout.layer == KeyboardLayer.LETTERS -> {
-                                                    val curHit = hitTest(pos)
-                                                    if (curHit != null && curHit.key.id != sb.key.id) {
-                                                        cancelTimers()
-                                                        activeMode = GestureMode.GLIDE
-                                                        activeLetterPopup = null
-                                                        glideVisitedKeys = hashSetOf(sb.key.id, curHit.key.id)
-                                                        rawGlideNorm.clear()
-                                                        rawGlideNorm.add(toNormalizedGlidePoint(startPos))
-                                                        rawGlideNorm.add(toNormalizedGlidePoint(pos))
+                                            }
+                                            GestureMode.SPACEBAR_CURSOR -> {
+                                                val stepDelta = ((pos.x - lastStepX) / cursorStepPx).toInt()
+                                                if (stepDelta != 0) {
+                                                    latestOnSpacebarCursorMove(stepDelta)
+                                                    latestOnHapticTick(false)
+                                                    lastStepX += stepDelta * cursorStepPx
+                                                }
+                                            }
+                                            GestureMode.BACKSPACE_SWIPE -> {
+                                                val leftSteps = ((lastStepX - pos.x) / backspaceStepPx).toInt()
+                                                if (leftSteps > 0) {
+                                                    repeat(leftSteps) { latestOnBackspaceSwipeDelete() }
+                                                    latestOnHapticTick(true)
+                                                    lastStepX -= leftSteps * backspaceStepPx
+                                                }
+                                            }
+                                            GestureMode.GLIDE -> {
+                                                val prev = glideTrailPoints.lastOrNull()
+                                                if (prev == null || hypot(pos.x - prev.x, pos.y - prev.y) >= 6f) {
+                                                    glideTrailPoints.add(pos)
+                                                    if (glideTrailPoints.size > 34) glideTrailPoints.removeAt(0)
+                                                    rawGlideNorm.add(toNormalizedGlidePoint(pos))
+                                                }
+                                            }
+                                            else -> Unit
+                                        }
+                                        change.consume()
+                                    } else if (!change.pressed && change.previousPressed) {
+                                        // UP
+                                        pressedKeyIds.remove(id)
+                                        if (id == primaryPointerId) {
+                                            cancelTimers()
+                                            val sb = startBox
+                                            when (activeMode) {
+                                                GestureMode.TAP -> {
+                                                    if (sb != null) {
+                                                        latestOnKeyTap(sb.key.action)
+                                                    }
+                                                }
+                                                GestureMode.LONG_PRESS_POPUP -> {
+                                                    val lp = longPressPopup
+                                                    if (lp != null) {
+                                                        val chosen = lp.options.getOrNull(lp.selectedIndex)
+                                                        if (chosen != null) latestOnLongPressAlt(chosen)
+                                                    }
+                                                }
+                                                GestureMode.GLIDE -> {
+                                                    val geo = latestGeometry
+                                                    if (geo != null && rawGlideNorm.size >= 2) {
+                                                        latestOnGlideComplete(rawGlideNorm.toList(), geo)
+                                                    }
+                                                    scope.launch {
+                                                        glideAlpha.animateTo(0f, animationSpec = motion.fastEffectsSpec())
                                                         glideTrailPoints.clear()
-                                                        glideTrailPoints.add(startPos)
-                                                        glideTrailPoints.add(pos)
-                                                        scope.launch { glideAlpha.snapTo(1f) }
                                                     }
                                                 }
+                                                else -> Unit
                                             }
+                                            activeLetterPopup = null
+                                            longPressPopup = null
+                                            primaryPointerId = null
+                                            startBox = null
+                                            activeMode = GestureMode.IDLE
                                         }
+                                        change.consume()
                                     }
-                                    GestureMode.LONG_PRESS_POPUP -> {
-                                        val lp = longPressPopup
-                                        if (lp != null && lp.options.isNotEmpty()) {
-                                            val deltaIdx = ((pos.x - startPos.x) / popupItemWidthPx).roundToInt()
-                                            val nextIdx = deltaIdx.coerceIn(0, lp.options.lastIndex)
-                                            if (nextIdx != lp.selectedIndex) {
-                                                longPressPopup = lp.copy(selectedIndex = nextIdx)
-                                                onHapticTick(false)
-                                            }
-                                        }
-                                    }
-                                    GestureMode.SPACEBAR_CURSOR -> {
-                                        val stepDelta = ((pos.x - lastStepX) / cursorStepPx).toInt()
-                                        if (stepDelta != 0) {
-                                            onSpacebarCursorMove(stepDelta)
-                                            onHapticTick(false)
-                                            lastStepX += stepDelta * cursorStepPx
-                                        }
-                                    }
-                                    GestureMode.BACKSPACE_SWIPE -> {
-                                        val leftSteps = ((lastStepX - pos.x) / backspaceStepPx).toInt()
-                                        if (leftSteps > 0) {
-                                            repeat(leftSteps) { onBackspaceSwipeDeleteWord() }
-                                            onHapticTick(true)
-                                            lastStepX -= leftSteps * backspaceStepPx
-                                        }
-                                    }
-                                    GestureMode.GLIDE -> {
-                                        val prev = glideTrailPoints.lastOrNull()
-                                        if (prev == null || hypot(pos.x - prev.x, pos.y - prev.y) >= 6f) {
-                                            glideTrailPoints.add(pos)
-                                            if (glideTrailPoints.size > 34) glideTrailPoints.removeAt(0)
-                                            rawGlideNorm.add(toNormalizedGlidePoint(pos))
-                                            hitTest(pos)?.let { glideVisitedKeys.add(it.key.id) }
-                                        }
-                                    }
-                                    else -> Unit
                                 }
-                                change.consume()
-                            } else if (!change.pressed && change.previousPressed) {
-                                // UP
-                                pressedKeyIds.remove(id)
-                                if (id == primaryPointerId) {
-                                    cancelTimers()
-                                    val sb = startBox
-                                    when (activeMode) {
-                                        GestureMode.TAP -> {
-                                            if (sb != null) {
-                                                onKeyTap(sb.key.action)
-                                            }
-                                        }
-                                        GestureMode.LONG_PRESS_POPUP -> {
-                                            val lp = longPressPopup
-                                            if (lp != null) {
-                                                val chosen = lp.options.getOrNull(lp.selectedIndex)
-                                                if (chosen != null) onLongPressAlternate(chosen)
-                                            }
-                                        }
-                                        GestureMode.GLIDE -> {
-                                            val geo = layoutGeometry
-                                            if (geo != null && rawGlideNorm.size >= 2) {
-                                                onGlideComplete(rawGlideNorm.toList(), geo)
-                                            }
-                                            scope.launch {
-                                                glideAlpha.animateTo(0f, animationSpec = motion.fastEffectsSpec())
-                                                glideTrailPoints.clear()
-                                            }
-                                        }
-                                        else -> Unit
-                                    }
-                                    activeLetterPopup = null
-                                    longPressPopup = null
-                                    primaryPointerId = null
-                                    startBox = null
-                                    activeMode = GestureMode.IDLE
-                                }
-                                change.consume()
                             }
                         }
+                    } finally {
+                        cancelTimers()
+                        pressedKeyIds.clear()
+                        activeLetterPopup = null
+                        longPressPopup = null
                     }
                 }
             },
@@ -417,7 +515,7 @@ fun KeyboardGridWithGestures(
                                         right = posInGrid.x + coords.size.width,
                                         bottom = posInGrid.y + coords.size.height,
                                     )
-                                    hitBoxes[key.id] = KeyHitBox(key, rect)
+                                    hitBoxRegistry.updateBounds(key.id, rect)
                                 },
                         )
                     }
@@ -453,7 +551,7 @@ fun KeyboardGridWithGestures(
             }
         }
 
-        // Single-key press preview popup
+        // Single-key press preview popup hosted in unclipped Popup so row-1 keys never clip at IME top
         val popupBox = activeLetterPopup
         if (popupBox != null && longPressPopup == null) {
             val popupW = with(density) { 46.dp.toPx() }
@@ -462,69 +560,75 @@ fun KeyboardGridWithGestures(
                 .coerceIn(4f, (gridSize.width - popupW - 4f).coerceAtLeast(4f))
             val offsetY = (popupBox.rect.top - popupH - with(density) { 6.dp.toPx() })
 
-            Surface(
-                shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
-                color = colors.primaryContainer,
-                contentColor = colors.onPrimaryContainer,
-                shadowElevation = 3.dp,
-                modifier = Modifier
-                    .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                    .widthIn(min = 46.dp)
-                    .height(50.dp),
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+                properties = PopupProperties(focusable = false, clippingEnabled = false),
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                    Text(
-                        text = popupBox.key.label,
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                    )
+                Surface(
+                    shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .widthIn(min = 46.dp)
+                        .height(50.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = popupBox.key.label,
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                        )
+                    }
                 }
             }
         }
 
-        // Long-press alternates pill strip popup
+        // Long-press alternates pill strip popup (unclipped Popup aligned to stripLeftPx)
         val lp = longPressPopup
         if (lp != null) {
-            val stripW = popupItemWidthPx * lp.options.size + with(density) { 12.dp.toPx() }
             val stripH = with(density) { 48.dp.toPx() }
-            val offsetX = (lp.anchorRect.center.x - stripW / 2f)
-                .coerceIn(4f, (gridSize.width - stripW - 4f).coerceAtLeast(4f))
             val offsetY = (lp.anchorRect.top - stripH - with(density) { 8.dp.toPx() })
 
-            Surface(
-                shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
-                color = colors.surfaceContainerHigh,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                    .height(48.dp),
+            Popup(
+                alignment = Alignment.TopStart,
+                offset = IntOffset(lp.stripLeftPx.roundToInt(), offsetY.roundToInt()),
+                properties = PopupProperties(focusable = false, clippingEnabled = false),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
+                    color = colors.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.height(48.dp),
                 ) {
-                    lp.options.forEachIndexed { idx, opt ->
-                        val selected = idx == lp.selectedIndex
-                        Box(
-                            modifier = Modifier
-                                .widthIn(min = 36.dp)
-                                .height(40.dp)
-                                .background(
-                                    color = if (selected) colors.primary else colors.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(12.dp),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        lp.options.forEachIndexed { idx, opt ->
+                            val selected = idx == lp.selectedIndex
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 40.dp)
+                                    .height(40.dp)
+                                    .background(
+                                        color = if (selected) colors.primary else colors.surfaceContainerHigh,
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = opt,
+                                    style = if (selected) {
+                                        MaterialTheme.typography.titleMediumEmphasized
+                                    } else {
+                                        MaterialTheme.typography.titleMedium
+                                    },
+                                    color = if (selected) colors.onPrimary else colors.onSurface,
                                 )
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = opt,
-                                style = if (selected) {
-                                    MaterialTheme.typography.titleMediumEmphasized
-                                } else {
-                                    MaterialTheme.typography.titleMedium
-                                },
-                                color = if (selected) colors.onPrimary else colors.onSurface,
-                            )
+                            }
                         }
                     }
                 }

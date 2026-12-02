@@ -53,7 +53,7 @@ fun EmojiPanel(
         }
     }
 
-    var selectedTabId by remember(allTabs) { mutableStateOf(allTabs.first().id) }
+    var selectedTabId by remember { mutableStateOf(allTabs.first().id) }
     val currentCategory = allTabs.firstOrNull { it.id == selectedTabId } ?: allTabs.first()
 
     Column(

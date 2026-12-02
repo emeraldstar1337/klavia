@@ -77,9 +77,8 @@ import dev.klavia.core.model.KlaviaSettings
 import dev.klavia.core.model.ThemeMode
 import dev.klavia.core.model.ThemePalette
 import dev.klavia.ime.data.DirectBootStorageGateway
-import dev.klavia.ime.data.KlaviaDatabase
+import dev.klavia.ime.data.KlaviaStorageProvider
 import dev.klavia.ime.data.PreferencesRepository
-import dev.klavia.ime.data.RoomPersonalStore
 import dev.klavia.ime.data.UserWordRecord
 import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaExpressiveTheme
@@ -95,11 +94,7 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         prefsRepository = PreferencesRepository(this, lifecycleScope)
-        val userManager = getSystemService(UserManager::class.java)
-        storageGateway = DirectBootStorageGateway(
-            isUserUnlockedProvider = { userManager?.isUserUnlocked != false },
-            storeFactory = { RoomPersonalStore(KlaviaDatabase.create(applicationContext)) },
-        )
+        storageGateway = KlaviaStorageProvider.storageGateway(this)
 
         setContent {
             val settings by prefsRepository.settings.collectAsState()

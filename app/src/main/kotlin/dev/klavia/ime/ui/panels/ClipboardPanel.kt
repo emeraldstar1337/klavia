@@ -47,6 +47,10 @@ fun ClipboardPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    // Defensive UI-side filter so an in-flight async read can never surface unpinned clips in Incognito
+    val visibleItems = androidx.compose.runtime.remember(items, isIncognito) {
+        if (isIncognito) items.filter { it.isPinned } else items
+    }
 
     Column(
         modifier = modifier
@@ -92,7 +96,7 @@ fun ClipboardPanel(
                 }
             }
 
-            if (items.isEmpty()) {
+            if (visibleItems.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -114,7 +118,7 @@ fun ClipboardPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(
-                        items = items,
+                        items = visibleItems,
                         key = { it.id },
                         contentType = { "clip" },
                     ) { item ->

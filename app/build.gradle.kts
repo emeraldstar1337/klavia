@@ -75,8 +75,11 @@ val compileDictionaries by tasks.registering(JavaExec::class) {
 }
 
 tasks.matching {
-    (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
-        (it.name.startsWith("generate") && it.name.endsWith("Assets"))
+    it.name == "preBuild" ||
+        (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
+        (it.name.startsWith("generate") && it.name.endsWith("Assets")) ||
+        (it.name.startsWith("generate") && it.name.contains("Lint")) ||
+        it.name.startsWith("lintAnalyze")
 }.configureEach {
     dependsOn(compileDictionaries)
 }

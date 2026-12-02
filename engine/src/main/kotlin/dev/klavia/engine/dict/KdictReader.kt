@@ -44,9 +44,30 @@ class StaticDictionary(
         .sortedBy { foldedWords[it] }
         .toIntArray()
 
-    // Lazy SymSpell delete-1 index over top 45,000 most frequent words
+    // Precomputed top-24 highest-frequency word IDs for 1-char & 2-char prefixes (O(1) lookup, ~100 KB)
+    private val shortPrefixTopIds: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val buckets = HashMap<String, MutableList<Int>>(1024)
+        // Words in .kdict are already ordered by descending frequency, so first 24 per prefix are the top-24
+        for (id in foldedWords.indices) {
+            val w = foldedWords[id]
+            if (w.isEmpty()) continue
+            val p1 = w.substring(0, 1)
+            val list1 = buckets.getOrPut(p1) { ArrayList(24) }
+            if (list1.size < 24) list1.add(id)
+            if (w.length >= 2) {
+                val p2 = w.substring(0, 2)
+                val list2 = buckets.getOrPut(p2) { ArrayList(24) }
+                if (list2.size < 24) list2.add(id)
+            }
+        }
+        val compact = HashMap<String, IntArray>(buckets.size * 2)
+        for ((k, v) in buckets) compact[k] = v.toIntArray()
+        compact
+    }
+
+    // Lazy SymSpell delete-1 index over top 20,000 most frequent words (lean RAM, pre-warmed on Dispatchers.IO)
     private val delete1Index: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val limit = minOf(words.size, 45_000)
+        val limit = minOf(words.size, 20_000)
         val buckets = HashMap<String, MutableList<Int>>(limit * 4)
         for (id in 0 until limit) {
             val w = foldedWords[id]
@@ -59,7 +80,7 @@ class StaticDictionary(
                 sb.append(w, skip + 1, len)
                 val del = sb.toString()
                 val list = buckets.getOrPut(del) { ArrayList(2) }
-                if (list.size < 12 && (list.isEmpty() || list.last() != id)) {
+                if (list.size < 10 && (list.isEmpty() || list.last() != id)) {
                     list.add(id)
                 }
             }
@@ -69,6 +90,12 @@ class StaticDictionary(
             compact[k] = v.toIntArray()
         }
         compact
+    }
+
+    /** Pre-warms lazy indexes on a background thread to avoid Main-thread latency on first keystroke. */
+    fun warmUp() {
+        shortPrefixTopIds.size
+        delete1Index.size
     }
 
     fun frequency(id: Int): Int = frequencies[id].toInt() and 0xFF
@@ -92,6 +119,12 @@ class StaticDictionary(
         val norm = foldText(prefix.lowercase())
         if (norm.isEmpty()) return IntArray(0)
 
+        if (norm.length <= 2) {
+            val cached = shortPrefixTopIds[norm] ?: return IntArray(0)
+            return if (cached.size <= maxCandidates) cached else cached.copyOf(maxCandidates)
+        }
+
+        // Binary-search full [lo, hi) range of foldedWords starting with norm
         var lo = 0
         var hi = sortedIdsByFolded.size
         while (lo < hi) {
@@ -99,20 +132,51 @@ class StaticDictionary(
             if (foldedWords[sortedIdsByFolded[mid]] < norm) lo = mid + 1 else hi = mid
         }
 
-        val matches = ArrayList<Int>(maxCandidates)
-        var i = lo
-        val scanCap = 400
-        var scanned = 0
-        while (i < sortedIdsByFolded.size && scanned < scanCap) {
-            val id = sortedIdsByFolded[i]
-            if (!foldedWords[id].startsWith(norm)) break
-            matches.add(id)
-            i++
-            scanned++
+        val upperBound = norm + '\uFFFF'
+        var endLo = lo
+        var endHi = sortedIdsByFolded.size
+        while (endLo < endHi) {
+            val mid = (endLo + endHi) ushr 1
+            if (foldedWords[sortedIdsByFolded[mid]] <= upperBound) endLo = mid + 1 else endHi = mid
         }
-        matches.sortByDescending { frequency(it) }
-        val count = minOf(matches.size, maxCandidates)
-        return IntArray(count) { matches[it] }
+
+        // Words in .kdict are sorted by descending frequency -> smallest word ID = highest frequency
+        val best = IntArray(maxCandidates) { Int.MAX_VALUE }
+        var filled = 0
+        var maxInBest = Int.MAX_VALUE
+        var maxIdx = 0
+
+        for (i in lo until endLo) {
+            val id = sortedIdsByFolded[i]
+            if (!foldedWords[id].startsWith(norm)) continue
+            if (filled < maxCandidates) {
+                best[filled++] = id
+                if (filled == maxCandidates) {
+                    maxIdx = 0
+                    maxInBest = best[0]
+                    for (k in 1 until maxCandidates) {
+                        if (best[k] > maxInBest) {
+                            maxInBest = best[k]
+                            maxIdx = k
+                        }
+                    }
+                }
+            } else if (id < maxInBest) {
+                best[maxIdx] = id
+                maxIdx = 0
+                maxInBest = best[0]
+                for (k in 1 until maxCandidates) {
+                    if (best[k] > maxInBest) {
+                        maxInBest = best[k]
+                        maxIdx = k
+                    }
+                }
+            }
+        }
+
+        val result = best.copyOf(filled)
+        result.sort() // ascending ID == descending frequency
+        return result
     }
 
     companion object {

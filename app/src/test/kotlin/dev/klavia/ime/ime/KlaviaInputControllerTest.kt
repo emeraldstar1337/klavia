@@ -277,4 +277,58 @@ class KlaviaInputControllerTest {
         controller.onKeyTap(KeyAction.Space)
         assertTrue("Incognito must not learn words", learned.isEmpty())
     }
+
+    @Test
+    fun capsLockPersistsAcrossSpaceAndSuggestionTapAndFinishInputResetsPolicy() = runTest {
+        val bridge = FakeInputBridge()
+        val controller = createController(this, bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        // Double tap Shift -> CAPS_LOCK
+        controller.onKeyTap(KeyAction.Shift, nowMs = 100L)
+        controller.onKeyTap(KeyAction.Shift, nowMs = 250L)
+        assertEquals(ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+
+        controller.onKeyTap(KeyAction.Character("П"))
+        controller.onKeyTap(KeyAction.Space, nowMs = 500L)
+        assertEquals("CAPS_LOCK must remain active after Space", ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+
+        controller.onSuggestionTap(SuggestionCandidate("ПРИВЕТ", 10.0))
+        assertEquals("CAPS_LOCK must remain active after suggestion tap", ShiftState.CAPS_LOCK, controller.uiState.value.shiftState)
+
+        // Plain Backspace clears stale undoRestoreText
+        controller.onBackspaceSwipeDeleteWord()
+        assertTrue(controller.uiState.value.undoRestoreText != null)
+        controller.onKeyTap(KeyAction.Backspace)
+        assertNull("Plain Backspace must clear stale undoRestoreText", controller.uiState.value.undoRestoreText)
+
+        // Password policy resets on onFinishInput
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_PASSWORD,
+            ImeOptionFlags.IME_ACTION_DONE,
+        )
+        assertEquals(PrivacyMode.PASSWORD_FIELD, controller.uiState.value.policy.mode)
+        controller.onFinishInput()
+        assertEquals(PrivacyMode.NORMAL, controller.uiState.value.policy.mode)
+    }
+
+    @Test
+    fun initialSettingsApplySavedEnglishActiveLanguage() = runTest {
+        val bridge = FakeInputBridge()
+        val controller = KlaviaInputController(
+            scope = this,
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
+            onWordCommitted = { _, _, _, _, _ -> },
+            onSwitchSystemIme = {},
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(
+            KlaviaSettings(
+                enabledLanguages = listOf(KeyboardLanguage.RU, KeyboardLanguage.EN),
+                activeLanguage = KeyboardLanguage.EN,
+            ),
+        )
+        assertEquals(KeyboardLanguage.EN, controller.uiState.value.language)
+    }
 }

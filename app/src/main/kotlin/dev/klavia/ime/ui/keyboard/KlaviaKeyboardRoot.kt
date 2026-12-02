@@ -93,6 +93,7 @@ fun KlaviaKeyboardRoot(
         ) {
             KlaviaTopBar(
                 suggestions = uiState.suggestions,
+                isComposing = uiState.composingWord.isNotEmpty(),
                 inlineAutofillViews = inlineAutofillViews,
                 undoRestoreText = uiState.undoRestoreText,
                 showSuggestionsEnabled = settings.showSuggestions && uiState.policy.allowSuggestions,

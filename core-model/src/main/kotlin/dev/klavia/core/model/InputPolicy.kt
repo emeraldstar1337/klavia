@@ -119,7 +119,8 @@ object InputPolicyResolver {
                 allowSuggestions = false,
                 allowGlide = false,
                 allowClipboardCapture = false,
-                useIncognitoTheme = false, // Never flash dark theme on login password fields
+                // Keep manual incognito dark if user intentionally enabled it; never flash dark otherwise
+                useIncognitoTheme = manualIncognito,
             )
             manualIncognito || noPersonalizedLearning -> InputPolicy(
                 mode = PrivacyMode.INCOGNITO,
@@ -133,7 +134,8 @@ object InputPolicyResolver {
             else -> InputPolicy(
                 mode = PrivacyMode.NORMAL,
                 allowLearning = fieldContext == FieldContext.NORMAL && !noSuggestionsFlag,
-                allowPersonalRead = fieldContext == FieldContext.NORMAL && !noSuggestionsFlag,
+                // Normal fields (incl. Email/URI) still allow reading clipboard & recent emojis; T9 is gated by allowSuggestions
+                allowPersonalRead = true,
                 allowSuggestions = !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
                 allowGlide = initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
                 allowClipboardCapture = true,

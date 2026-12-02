@@ -18,26 +18,33 @@ import java.util.concurrent.ConcurrentHashMap
 
 class AssetDictionaryRepository(
     context: Context,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) : DictionaryRepository {
 
     private val appContext = context.applicationContext
     private val dictionaries = ConcurrentHashMap<KeyboardLanguage, StaticDictionary>()
     private val geometries = ConcurrentHashMap<KeyboardLanguage, LayoutGeometry>()
 
-    init {
+    fun startPreload(onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> }) {
         scope.launch(Dispatchers.IO) {
-            preload(KeyboardLanguage.RU)
-            preload(KeyboardLanguage.EN)
+            preload(KeyboardLanguage.RU, onDictionaryReady)
+            preload(KeyboardLanguage.EN, onDictionaryReady)
         }
     }
 
-    private fun preload(language: KeyboardLanguage) {
+    private fun preload(
+        language: KeyboardLanguage,
+        onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit,
+    ) {
         if (dictionaries.containsKey(language)) return
         runCatching {
-            appContext.assets.open("dicts/${language.code}.kdict").use { stream ->
-                dictionaries[language] = KdictReader.read(stream)
+            val dict = appContext.assets.open("dicts/${language.code}.kdict").use { stream ->
+                KdictReader.read(stream)
             }
+            // Pre-warm SymSpell & short-prefix indexes off the Main thread
+            dict.warmUp()
+            dictionaries[language] = dict
+            onDictionaryReady(language, geometryFor(language))
         }
     }
 

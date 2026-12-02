@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Bridges Android 11+ Inline Autofill (Bitwarden, KeePassDX, SMS OTP) into Klavia's M3E top strip.
@@ -32,6 +33,8 @@ class InlineAutofillHandler(
 ) {
     private val _inlineViews = MutableStateFlow<List<View>>(emptyList())
     val inlineViews: StateFlow<List<View>> = _inlineViews.asStateFlow()
+
+    private val requestGeneration = AtomicLong(0L)
 
     @RequiresApi(Build.VERSION_CODES.R)
     @SuppressLint("RestrictedApi")
@@ -100,6 +103,7 @@ class InlineAutofillHandler(
 
     @RequiresApi(Build.VERSION_CODES.R)
     fun onResponse(response: InlineSuggestionsResponse, mainExecutor: Executor): Boolean {
+        val gen = requestGeneration.incrementAndGet()
         val suggestions = response.inlineSuggestions
         if (suggestions.isEmpty()) {
             _inlineViews.value = emptyList()
@@ -116,9 +120,10 @@ class InlineAutofillHandler(
 
         suggestions.forEachIndexed { idx, suggestion ->
             suggestion.inflate(context, targetSize, mainExecutor) { view ->
+                if (requestGeneration.get() != gen) return@inflate
                 inflated[idx] = view
                 remaining--
-                if (remaining <= 0) {
+                if (remaining <= 0 && requestGeneration.get() == gen) {
                     _inlineViews.value = inflated.filterNotNull()
                 }
             }
@@ -127,6 +132,7 @@ class InlineAutofillHandler(
     }
 
     fun clear() {
+        requestGeneration.incrementAndGet()
         _inlineViews.value = emptyList()
     }
 }
