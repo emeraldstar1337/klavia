@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -158,6 +159,7 @@ fun KeyboardGridWithGestures(
     showGlideTrail: Boolean,
     spacebarCursorEnabled: Boolean,
     backspaceSwipeEnabled: Boolean,
+    inputEnabled: Boolean = true,
     onKeyTap: (KeyAction, TypedTouchPoint?) -> Unit,
     onLongPressAlternate: (String) -> Unit,
     onGlobeLongPress: () -> Unit,
@@ -195,7 +197,16 @@ fun KeyboardGridWithGestures(
     val latestGlideEnabled by rememberUpdatedState(glideEnabled)
     val latestSpacebarCursor by rememberUpdatedState(spacebarCursorEnabled)
     val latestBackspaceSwipe by rememberUpdatedState(backspaceSwipeEnabled)
+    val latestInputEnabled by rememberUpdatedState(inputEnabled)
     val latestOnKeyTap by rememberUpdatedState(onKeyTap)
+
+    LaunchedEffect(inputEnabled) {
+        if (!inputEnabled) {
+            pressedKeyIds.clear()
+            activeLetterPopup = null
+            longPressPopup = null
+        }
+    }
     val latestOnLongPressAlt by rememberUpdatedState(onLongPressAlternate)
     val latestOnGlobeLongPress by rememberUpdatedState(onGlobeLongPress)
     val latestOnGlideComplete by rememberUpdatedState(onGlideComplete)
@@ -271,6 +282,9 @@ fun KeyboardGridWithGestures(
 
                                     // DOWN
                                     if (change.pressed && !change.previousPressed) {
+                                        if (!latestInputEnabled) {
+                                            continue
+                                        }
                                         // Ignore stray second finger while an active continuous gesture is running
                                         if (primaryPointerId != null &&
                                             activeMode != GestureMode.IDLE &&

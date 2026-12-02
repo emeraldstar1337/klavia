@@ -137,14 +137,16 @@ class Noto3dEmojiPack(context: Context) {
 
     private fun openPayload(): Pair<ByteBuffer?, ByteArray?> {
         return try {
-            val afd = appContext.assets.openFd(ASSET_PATH)
-            assetFd = afd
-            val mapped = afd.createInputStream().channel.map(
-                FileChannel.MapMode.READ_ONLY,
-                afd.startOffset,
-                afd.declaredLength,
-            )
-            mapped to null
+            appContext.assets.openFd(ASSET_PATH).use { afd ->
+                java.io.FileInputStream(afd.fileDescriptor).use { fis ->
+                    val mapped = fis.channel.map(
+                        FileChannel.MapMode.READ_ONLY,
+                        afd.startOffset,
+                        afd.declaredLength,
+                    )
+                    mapped to null
+                }
+            }
         } catch (_: Exception) {
             val all = appContext.assets.open(ASSET_PATH).use { it.readBytes() }
             null to all

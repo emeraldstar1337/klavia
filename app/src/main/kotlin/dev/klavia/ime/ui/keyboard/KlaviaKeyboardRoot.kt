@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.klavia.core.model.ActivePanel
@@ -164,6 +163,7 @@ fun KlaviaKeyboardRoot(
                         showGlideTrail = settings.showGlideTrail,
                         spacebarCursorEnabled = settings.spacebarCursorControl,
                         backspaceSwipeEnabled = settings.backspaceSwipeDelete,
+                        inputEnabled = !isOverlayTarget,
                         onKeyTap = onKeyTap,
                         onLongPressAlternate = onLongPressAlternate,
                         onGlobeLongPress = onGlobeLongPress,
@@ -174,26 +174,13 @@ fun KlaviaKeyboardRoot(
                     )
                 }
 
-                // Pure-GPU overlay stage for Emoji / Clipboard / Calculator
+                // Pure-GPU overlay stage for Emoji / Clipboard (NO parent pointerInput so all clicks & scrolls work natively!)
                 val renderedOverlay = lastOverlayPanel
                 if (showOverlay && renderedOverlay != null) {
-                    val touchShield = if (isOverlayTarget) {
-                        Modifier.pointerInput(Unit) {
-                            // Swallow any stray touches only while overlay is open; instant keyboard response on close
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                    } else {
-                        Modifier
-                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .clipToBounds()
-                            .then(touchShield)
                             .graphicsLayer {
                                 alpha = overlayProgress.coerceIn(0f, 1f)
                                 translationY = (1f - overlayProgress) * slideOffsetPx
