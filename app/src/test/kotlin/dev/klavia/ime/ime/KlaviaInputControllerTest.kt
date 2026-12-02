@@ -158,6 +158,10 @@ class KlaviaInputControllerTest {
 
         controller.onKeyTap(KeyAction.Backspace)
         assertEquals("привнт", bridge.fullText)
+
+        // After undoing an autocorrection once in this session, pressing Space again must keep verbatim text
+        controller.onKeyTap(KeyAction.Space)
+        assertEquals("привнт ", bridge.fullText)
     }
 
     @Test

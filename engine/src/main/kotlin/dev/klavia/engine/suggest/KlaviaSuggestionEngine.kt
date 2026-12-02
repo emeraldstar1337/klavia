@@ -160,26 +160,42 @@ class KlaviaSuggestionEngine(
         val ranked = scored.values.sortedByDescending { it.score }
         val top = ranked.firstOrNull()
 
-        // Strict length-aware autocorrect policy:
-        // 1. NEVER autocorrect an already-valid word.
-        // 2. NEVER autocorrect a prefix completion (e.g. "тв" -> "творчество", "ив" -> "иван", "th" -> "that").
-        // 3. NEVER autocorrect short ALL-CAPS acronyms (TV, API, URL, США).
-        // 4. For 2-char unknown typos ("иы", "тв"), only auto-correct to high-frequency 2-char neighbor/transposition typos ("ты").
-        val isShortAllCaps = composing.length in 2..4 && composing.all { it.isLetter() && it.isUpperCase() }
+        // Strict, physically-grounded autocorrect policy:
+        // 1. NEVER autocorrect an already-valid word (incl. modern RU/EN slang & abbreviations).
+        // 2. NEVER autocorrect a prefix completion (e.g. "тв" -> "творчество", "ив" -> "иван").
+        // 3. NEVER autocorrect intentional chat patterns: stretched letters ("даааа"), laughter ("ахахах"),
+        //    short ALL-CAPS acronyms ("API", "США"), or mixed-script / alphanumeric tokens.
+        // 4. For 2-char unknown typos ("иы", "тв"), ONLY auto-correct same-row horizontal slips or transpositions
+        //    (physical cost <= 0.56) into top everyday words (freq >= 180) — vertical jumps like щ<->д are blocked!
+        val protectedToken = isProtectedExpressiveOrAbbrev(composing)
+        val firstCharBlocked = top != null &&
+            folded.length >= 4 &&
+            top.word.length >= 4 &&
+            !top.isExactOrYo &&
+            run {
+                val tf = StaticDictionary.foldText(top.word.lowercase())
+                val firstDiffers = tf[0] != folded[0]
+                val isFirstSwap = tf[0] == folded[1] && tf[1] == folded[0]
+                firstDiffers && !isFirstSwap && geometry.physicalKeyDistance(folded[0], tf[0]) > 1.25f
+            }
+
         val shouldAutoCorrect = top != null &&
             composing.length >= 2 &&
             !isExactKnown &&
-            !isShortAllCaps &&
+            !protectedToken &&
+            !firstCharBlocked &&
             !top.isPrefixCompletion &&
             !top.word.equals(composing, ignoreCase = true) &&
             when {
                 top.isExactOrYo -> true // e.g. елка -> ёлка when exact form is absent
                 composing.length == 2 ->
-                    top.word.length == 2 && top.editCost <= 0.65 && top.frequency >= 155
+                    top.word.length == 2 && top.editCost <= 0.56 && top.frequency >= 180
                 composing.length == 3 ->
-                    abs(top.word.length - 3) <= 1 && top.editCost <= 0.85 && top.frequency >= 130
+                    abs(top.word.length - 3) <= 1 && top.editCost <= 0.72 && top.frequency >= 145
+                composing.length <= 5 ->
+                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 0.88 && top.frequency >= 115
                 else ->
-                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 1.15 && top.frequency >= 85
+                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 1.05 && top.frequency >= 80
             }
 
         val finalList = ArrayList<SuggestionCandidate>(maxResults)
@@ -310,11 +326,12 @@ class KlaviaSuggestionEngine(
                 val subCost = when {
                     ca == cb -> 0.0
                     else -> {
-                        val keyDist = geometry.keyDistance(ca, cb)
+                        val keyDist = geometry.physicalKeyDistance(ca, cb)
                         when {
-                            keyDist <= 1.25f -> 0.42 // Immediate neighbor key fat-finger (и<->т, в<->ы, g<->h)
-                            keyDist <= 1.75f -> 0.78 // Diagonal neighbor
-                            else -> 1.28             // Distant key substitution
+                            keyDist <= 1.25f -> 0.40 // Same-row horizontal neighbor (и<->т, в<->ы, g<->h)
+                            keyDist <= 1.75f -> 0.78 // Direct vertical neighbor on tall phone keys (щ<->д)
+                            keyDist <= 2.15f -> 0.96 // Diagonal neighbor
+                            else -> 1.35             // Distant key substitution
                         }
                     }
                 }
@@ -326,12 +343,47 @@ class KlaviaSuggestionEngine(
                     dp[i - 1][j - 1] + subCost,
                 )
                 if (i > 1 && j > 1 && ca == b[j - 2] && a[i - 2] == cb) {
-                    best = min(best, dp[i - 2][j - 2] + 0.55) // Adjacent transposition (teh->the)
+                    best = min(best, dp[i - 2][j - 2] + 0.52) // Adjacent transposition (teh->the)
                 }
                 dp[i][j] = best
             }
         }
         return dp[m][n]
+    }
+
+    /**
+     * Detects intentional chat expressions that auto-correct must never mangle:
+     * short ALL-CAPS acronyms, stretched letters ("даааа", "орууу", "soooo"),
+     * laughter sequences ("ахахаха", "хахах", "hahaha"), or mixed-script / alphanumeric tokens.
+     */
+    private fun isProtectedExpressiveOrAbbrev(word: String): Boolean {
+        if (word.length in 2..5 && word.all { it.isLetter() && it.isUpperCase() }) return true
+        val lower = word.lowercase()
+        var hasLatin = false
+        var hasCyrillic = false
+        var runCount = 1
+        for (i in lower.indices) {
+            val c = lower[i]
+            if (c.isDigit() || c == '_') return true
+            if (c in 'a'..'z') hasLatin = true
+            if (c in 'а'..'я' || c == 'ё') hasCyrillic = true
+            if (i > 0) {
+                if (c == lower[i - 1]) {
+                    runCount++
+                    if (runCount >= 3) return true // Stretched expressive letters ("дааа", "неетт", "loool")
+                } else {
+                    runCount = 1
+                }
+            }
+        }
+        if (hasLatin && hasCyrillic) return true
+        // Laughter patterns made solely of {а,х,е,и,п} or {h,a,e,i,o} with >= 4 chars and >= 2 'х'/'h'
+        if (lower.length >= 4) {
+            val ruLaughChars = lower.all { it in "ахеип" } && lower.count { it == 'х' } >= 2
+            val enLaughChars = lower.all { it in "haeiou" } && lower.count { it == 'h' } >= 2
+            if (ruLaughChars || enLaughChars) return true
+        }
+        return false
     }
 
     private fun applyCasing(candidate: String, typed: String): String {

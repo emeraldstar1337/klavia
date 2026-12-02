@@ -249,4 +249,36 @@ class KlaviaSuggestionEngineTest {
         val caps = engine.suggest("API", null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
         assertFalse("Short ALL-CAPS acronym must NOT auto-correct", caps.shouldAutoCorrect)
     }
+
+    @Test
+    fun protectsRussianAndEnglishSlangAbbreviationsLaughterAndStretchedWordsFromOvercorrection() {
+        val engine = buildEngine()
+
+        // Modern Russian slang, chat shorthands, expressive stretches, laughter, and unknown informal words
+        val ruProtected = listOf(
+            "ща", "щас", "че", "чё", "хз", "спс", "пж", "пон", "норм", "имба", "кринж", "вайб",
+            "кст", "мб", "тг", "вк", "сорян", "го", "изи", "прив", "лан", "чот", "ваще", "ток",
+            "ахахах", "хахаха", "даааа", "орууу", "неетт", "ебалда", "шя", "жп",
+        )
+        for (word in ruProtected) {
+            val res = engine.suggest(word, null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+            assertFalse(
+                "Russian slang/expressive word '$word' must NOT auto-correct, got ${res.candidates}",
+                res.shouldAutoCorrect,
+            )
+        }
+
+        // Modern English slang, chat shorthands, laughter, and stretched words
+        val enProtected = listOf(
+            "btw", "idk", "tbh", "ngl", "omg", "wtf", "brb", "nvm", "rn", "fr", "pls", "thx",
+            "ty", "np", "bro", "bruh", "lol", "lmao", "hahaha", "yessss", "soooo", "apk",
+        )
+        for (word in enProtected) {
+            val res = engine.suggest(word, null, KeyboardLanguage.EN, allowUserHistory = false, hideOffensive = true)
+            assertFalse(
+                "English slang/expressive word '$word' must NOT auto-correct, got ${res.candidates}",
+                res.shouldAutoCorrect,
+            )
+        }
+    }
 }

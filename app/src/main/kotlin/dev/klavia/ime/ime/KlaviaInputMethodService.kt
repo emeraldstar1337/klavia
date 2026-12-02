@@ -223,10 +223,6 @@ class KlaviaInputMethodService :
                             refreshAuxiliaryData()
                         }
                     },
-                    onCalculatorInsert = { result ->
-                        controller.onCommitDirectText(result)
-                        controller.onSetActivePanel(ActivePanel.KEYBOARD)
-                    },
                     onOpenSettings = { openSettingsApp() },
                     onHapticTick = { strong ->
                         val s = prefsRepository.settings.value

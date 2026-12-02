@@ -28,6 +28,22 @@ class LayoutGeometry(
         return hypot(dx, dy)
     }
 
+    /**
+     * Physical thumb distance between two keys in key-width units, accounting for tall portrait
+     * mobile keys (~1.65x taller than wide).
+     * Same-row horizontal neighbor (и<->т, в<->ы, g<->h): ~1.00
+     * Direct vertical neighbor (щ<->д): ~1.65
+     * Diagonal neighbor: ~1.85+
+     */
+    fun physicalKeyDistance(a: Char, b: Char): Float {
+        if (a == b) return 0f
+        val pa = keyCenter(a) ?: return 3.0f
+        val pb = keyCenter(b) ?: return 3.0f
+        val dx = (pa.x - pb.x) / averageKeyWidth
+        val dy = ((pa.y - pb.y) / averageRowHeight) * 1.65f
+        return hypot(dx, dy)
+    }
+
     fun nearestKeys(point: GlidePoint, k: Int = 4): List<Char> {
         return centerEntries
             .sortedBy { (_, c) ->

@@ -82,6 +82,8 @@ class KlaviaInputController(
     private var lastSpaceTapMs: Long = 0L
     private var lastAutoCorrection: AutoCorrectionRecord? = null
     private var lastGlidedWord: GlidedWordRecord? = null
+    // Purely in-memory per-session reject set (cleared on finishInput; zero disk persistence)
+    private val sessionIgnoredWords = HashSet<String>()
 
     private data class AutoCorrectionRecord(
         val original: String,
@@ -184,6 +186,7 @@ class KlaviaInputController(
         bridge?.finishComposingText()
         lastAutoCorrection = null
         lastGlidedWord = null
+        sessionIgnoredWords.clear()
         currentInputType = 0
         currentImeOptions = 0
         currentHintText = null
@@ -292,6 +295,9 @@ class KlaviaInputController(
 
         when {
             state.composingWord.isNotEmpty() -> {
+                if (candidate.isVerbatim && candidate.word.equals(state.composingWord, ignoreCase = true)) {
+                    sessionIgnoredWords.add(state.composingWord.lowercase())
+                }
                 ic.commitText(candidate.word + " ", 1)
                 lastAutoCorrection = null
                 lastGlidedWord = null
@@ -535,12 +541,13 @@ class KlaviaInputController(
         val ic = bridge ?: return
         val state = _uiState.value
 
-        // 1. Revert last autocorrect in 1 tap
+        // 1. Revert last autocorrect in 1 tap and suppress re-correcting this word during the session
         val autoRec = lastAutoCorrection
         if (autoRec != null && state.composingWord.isEmpty()) {
             val expectedSuffix = autoRec.corrected + autoRec.trailingSeparator
             val before = ic.getTextBeforeCursor(expectedSuffix.length)
             if (before == expectedSuffix) {
+                sessionIgnoredWords.add(autoRec.original.lowercase())
                 ic.deleteSurroundingText(expectedSuffix.length, 0)
                 ic.setComposingText(autoRec.original, 1)
                 lastAutoCorrection = null
@@ -707,10 +714,16 @@ class KlaviaInputController(
             hideOffensive = settings.hideOffensiveWords,
             maxResults = 3,
         )
+        val ignoredInSession = composing.isNotEmpty() && sessionIgnoredWords.contains(composing.lowercase())
+        val effectiveCandidates = if (ignoredInSession) {
+            result.candidates.map { it.copy(isAutoCorrectTarget = false) }
+        } else {
+            result.candidates
+        }
         _uiState.update {
             it.copy(
-                suggestions = result.candidates,
-                shouldAutoCorrect = result.shouldAutoCorrect,
+                suggestions = effectiveCandidates,
+                shouldAutoCorrect = result.shouldAutoCorrect && !ignoredInSession,
             )
         }
     }

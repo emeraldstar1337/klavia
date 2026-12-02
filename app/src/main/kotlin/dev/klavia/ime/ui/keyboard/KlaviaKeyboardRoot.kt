@@ -40,7 +40,6 @@ import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.data.ClipboardItemModel
 import dev.klavia.ime.ime.KeyboardUiState
-import dev.klavia.ime.ui.panels.CalculatorPanel
 import dev.klavia.ime.ui.panels.ClipboardPanel
 import dev.klavia.ime.ui.panels.EmojiPanel
 import dev.klavia.ime.ui.panels.Noto3dEmojiPack
@@ -75,7 +74,6 @@ fun KlaviaKeyboardRoot(
     onClipboardTogglePin: (Long) -> Unit,
     onClipboardDelete: (Long) -> Unit,
     onClipboardClearUnpinned: () -> Unit,
-    onCalculatorInsert: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onHapticTick: (strong: Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -229,13 +227,6 @@ fun KlaviaKeyboardRoot(
                                         onDelete = onClipboardDelete,
                                         onClearUnpinned = onClipboardClearUnpinned,
                                         onBackToKeyboard = { onOpenPanel(ActivePanel.KEYBOARD) },
-                                    )
-                                }
-                                ActivePanel.CALCULATOR -> {
-                                    CalculatorPanel(
-                                        onInsertResult = onCalculatorInsert,
-                                        onBackToKeyboard = { onOpenPanel(ActivePanel.KEYBOARD) },
-                                        onHapticTick = { onHapticTick(false) },
                                     )
                                 }
                                 ActivePanel.KEYBOARD -> Unit

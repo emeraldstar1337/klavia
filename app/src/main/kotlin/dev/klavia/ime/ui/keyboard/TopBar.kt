@@ -24,11 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.GridView
@@ -140,13 +138,7 @@ fun KlaviaTopBar(
                     CenterStripMode.MASTER_MENU -> {
                         MasterMenuStrip(
                             isIncognito = isIncognito,
-                            calculatorActive = activePanel == ActivePanel.CALCULATOR,
                             onToggleIncognito = onToggleIncognito,
-                            onToggleCalculator = {
-                                onOpenPanel(
-                                    if (activePanel == ActivePanel.CALCULATOR) ActivePanel.KEYBOARD else ActivePanel.CALCULATOR,
-                                )
-                            },
                             onOpenSettings = onOpenSettings,
                         )
                     }
@@ -264,15 +256,13 @@ private fun IncognitoHeroBadge(
 }
 
 /**
- * Master Menu hidden behind the left grid button: Incognito, Calculator, Settings (no Palette button).
+ * Master Menu hidden behind the left grid button: Incognito (hat+glasses) and Settings.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MasterMenuStrip(
     isIncognito: Boolean,
-    calculatorActive: Boolean,
     onToggleIncognito: () -> Unit,
-    onToggleCalculator: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -289,7 +279,7 @@ private fun MasterMenuStrip(
                 .clip(RoundedCornerShape(if (isIncognito) 12.dp else 20.dp))
                 .background(if (isIncognito) colors.tertiary else colors.secondaryContainer)
                 .clickable(onClick = onToggleIncognito)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -299,25 +289,15 @@ private fun MasterMenuStrip(
                 tint = if (isIncognito) colors.onTertiary else colors.onSecondaryContainer,
                 modifier = Modifier.size(19.dp),
             )
-        }
-
-        // Built-in Calculator pill
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(38.dp)
-                .clip(RoundedCornerShape(if (calculatorActive) 12.dp else 20.dp))
-                .background(if (calculatorActive) colors.primary else colors.secondaryContainer)
-                .clickable(onClick = onToggleCalculator)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = if (calculatorActive) Icons.Rounded.Calculate else Icons.Outlined.Calculate,
-                contentDescription = "Калькулятор",
-                tint = if (calculatorActive) colors.onPrimary else colors.onSecondaryContainer,
-                modifier = Modifier.size(20.dp),
+            Text(
+                text = "Инкогнито",
+                fontFamily = KlaviaGoogleSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = if (isIncognito) colors.onTertiary else colors.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp),
             )
         }
 
@@ -329,7 +309,7 @@ private fun MasterMenuStrip(
                 .clip(RoundedCornerShape(20.dp))
                 .background(colors.secondaryContainer)
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -338,6 +318,16 @@ private fun MasterMenuStrip(
                 contentDescription = "Настройки",
                 tint = colors.onSecondaryContainer,
                 modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = "Настройки",
+                fontFamily = KlaviaGoogleSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = colors.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 6.dp),
             )
         }
     }

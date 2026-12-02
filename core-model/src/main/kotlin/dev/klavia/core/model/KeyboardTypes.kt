@@ -48,7 +48,6 @@ enum class ActivePanel {
     KEYBOARD,
     EMOJI,
     CLIPBOARD,
-    CALCULATOR,
 }
 
 enum class KeyVisualRole {
