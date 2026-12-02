@@ -1,0 +1,759 @@
+package dev.klavia.ime.ime
+
+import androidx.compose.runtime.Immutable
+import dev.klavia.core.layout.KeyboardLayoutBuilder
+import dev.klavia.core.model.ActivePanel
+import dev.klavia.core.model.AutoCapMode
+import dev.klavia.core.model.FieldContext
+import dev.klavia.core.model.ImeActionType
+import dev.klavia.core.model.InputPolicy
+import dev.klavia.core.model.InputPolicyResolver
+import dev.klavia.core.model.KeyAction
+import dev.klavia.core.model.KeyboardLanguage
+import dev.klavia.core.model.KeyboardLayer
+import dev.klavia.core.model.KeyboardLayout
+import dev.klavia.core.model.KlaviaSettings
+import dev.klavia.core.model.PrivacyMode
+import dev.klavia.core.model.ShiftState
+import dev.klavia.engine.dict.GlideDecoder
+import dev.klavia.engine.dict.GlidePoint
+import dev.klavia.engine.dict.SuggestionCandidate
+import dev.klavia.engine.dict.SuggestionEngine
+import dev.klavia.engine.geometry.LayoutGeometry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Immutable
+data class KeyboardUiState(
+    val language: KeyboardLanguage = KeyboardLanguage.RU,
+    val layer: KeyboardLayer = KeyboardLayer.LETTERS,
+    val shiftState: ShiftState = ShiftState.OFF,
+    val imeAction: ImeActionType = ImeActionType.ENTER,
+    val fieldContext: FieldContext = FieldContext.NORMAL,
+    val activePanel: ActivePanel = ActivePanel.KEYBOARD,
+    val showToolbarExpanded: Boolean = false,
+    val manualIncognito: Boolean = false,
+    val policy: InputPolicy = InputPolicy(
+        mode = PrivacyMode.NORMAL,
+        allowLearning = true,
+        allowPersonalRead = true,
+        allowSuggestions = true,
+        allowGlide = true,
+        allowClipboardCapture = true,
+        useIncognitoTheme = false,
+    ),
+    val composingWord: String = "",
+    val suggestions: List<SuggestionCandidate> = emptyList(),
+    val shouldAutoCorrect: Boolean = false,
+    val undoRestoreText: String? = null,
+    val layout: KeyboardLayout = KeyboardLayoutBuilder.build(
+        language = KeyboardLanguage.RU,
+        layer = KeyboardLayer.LETTERS,
+        shiftState = ShiftState.OFF,
+        showNumberRow = false,
+        imeAction = ImeActionType.ENTER,
+        fieldContext = FieldContext.NORMAL,
+    ),
+)
+
+class KlaviaInputController(
+    private val scope: CoroutineScope,
+    private val suggestionEngine: SuggestionEngine,
+    private val glideDecoder: GlideDecoder,
+    private val onWordCommitted: suspend (
+        word: String,
+        previousWord: String?,
+        language: KeyboardLanguage,
+        explicitConfirm: Boolean,
+        policy: InputPolicy,
+    ) -> Unit,
+    private val onSwitchSystemIme: () -> Unit,
+    private val onLanguageChanged: (KeyboardLanguage) -> Unit = {},
+) {
+    private val _uiState = MutableStateFlow(KeyboardUiState())
+    val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
+
+    private var bridge: InputConnectionBridge? = null
+    private var settings: KlaviaSettings = KlaviaSettings()
+    private var currentInputType: Int = 0
+    private var currentImeOptions: Int = 0
+    private var autoCapMode: AutoCapMode = AutoCapMode.SENTENCES
+
+    private var lastShiftTapMs: Long = 0L
+    private var lastSpaceTapMs: Long = 0L
+    private var lastAutoCorrection: AutoCorrectionRecord? = null
+    private var lastGlidedWord: GlidedWordRecord? = null
+
+    private data class AutoCorrectionRecord(
+        val original: String,
+        val corrected: String,
+        val trailingSeparator: String,
+    )
+
+    private data class GlidedWordRecord(
+        val word: String,
+        val addedLeadingSpace: Boolean,
+    )
+
+    fun attachBridge(bridge: InputConnectionBridge?) {
+        this.bridge = bridge
+    }
+
+    fun updateSettings(newSettings: KlaviaSettings) {
+        val prevShowNum = settings.showNumberRow
+        settings = newSettings
+        _uiState.update { state ->
+            val validLang = if (state.language in newSettings.enabledLanguages) {
+                state.language
+            } else {
+                newSettings.activeLanguage
+            }
+            val nextSuggestions = if (!newSettings.showSuggestions || !state.policy.allowSuggestions) {
+                emptyList()
+            } else {
+                state.suggestions
+            }
+            state.copy(
+                language = validLang,
+                suggestions = nextSuggestions,
+                layout = if (prevShowNum != newSettings.showNumberRow || validLang != state.language) {
+                    rebuildLayout(validLang, state.layer, state.shiftState, state.imeAction, state.fieldContext)
+                } else {
+                    state.layout
+                },
+            )
+        }
+    }
+
+    fun onStartInput(inputType: Int, imeOptions: Int) {
+        currentInputType = inputType
+        currentImeOptions = imeOptions
+        lastAutoCorrection = null
+        lastGlidedWord = null
+
+        val manualIncog = _uiState.value.manualIncognito
+        val resolved = InputPolicyResolver.resolve(inputType, imeOptions, manualIncog)
+        autoCapMode = resolved.autoCapMode
+
+        val targetLang = when {
+            resolved.preferLatin && KeyboardLanguage.EN in settings.enabledLanguages -> KeyboardLanguage.EN
+            _uiState.value.language in settings.enabledLanguages -> _uiState.value.language
+            else -> settings.activeLanguage
+        }
+        val initialShift = computeAutoCapShift(resolved.initialLayer)
+
+        _uiState.update {
+            it.copy(
+                language = targetLang,
+                layer = resolved.initialLayer,
+                shiftState = initialShift,
+                imeAction = resolved.imeAction,
+                fieldContext = resolved.fieldContext,
+                activePanel = ActivePanel.KEYBOARD,
+                showToolbarExpanded = false,
+                policy = resolved.policy,
+                composingWord = "",
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                undoRestoreText = null,
+                layout = rebuildLayout(targetLang, resolved.initialLayer, initialShift, resolved.imeAction, resolved.fieldContext),
+            )
+        }
+
+        if (resolved.policy.allowSuggestions && settings.showSuggestions && settings.nextWordPrediction) {
+            refreshSuggestions(composing = "")
+        }
+    }
+
+    fun onFinishInput() {
+        bridge?.finishComposingText()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+        _uiState.update {
+            it.copy(
+                composingWord = "",
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                undoRestoreText = null,
+                activePanel = ActivePanel.KEYBOARD,
+            )
+        }
+    }
+
+    fun onToggleIncognito() {
+        val nextManual = !_uiState.value.manualIncognito
+        val resolved = InputPolicyResolver.resolve(currentInputType, currentImeOptions, nextManual)
+        _uiState.update { state ->
+            state.copy(
+                manualIncognito = nextManual,
+                policy = resolved.policy,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+            )
+        }
+        if (resolved.policy.allowSuggestions && settings.showSuggestions) {
+            refreshSuggestions(_uiState.value.composingWord)
+        }
+    }
+
+    fun onSetActivePanel(panel: ActivePanel) {
+        if (panel != ActivePanel.KEYBOARD) {
+            commitComposingVerbatim()
+        }
+        _uiState.update { it.copy(activePanel = panel, showToolbarExpanded = false) }
+    }
+
+    fun onToggleToolbarExpanded() {
+        _uiState.update { it.copy(showToolbarExpanded = !it.showToolbarExpanded) }
+    }
+
+    fun onCommitDirectText(text: String) {
+        commitComposingVerbatim()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+        bridge?.commitText(text, 1)
+        _uiState.update { it.copy(undoRestoreText = null) }
+    }
+
+    fun onKeyTap(action: KeyAction, nowMs: Long = System.currentTimeMillis()) {
+        when (action) {
+            is KeyAction.Character -> handleCharacterTap(action.text)
+            KeyAction.Space -> handleSpaceTap(nowMs)
+            KeyAction.Backspace -> handleBackspaceTap()
+            KeyAction.Shift -> handleShiftTap(nowMs)
+            KeyAction.Globe -> handleGlobeTap()
+            is KeyAction.SwitchLayer -> handleSwitchLayer(action.target)
+            is KeyAction.ImeAction -> handleImeAction(action.actionType)
+        }
+    }
+
+    fun onLongPressAlternate(text: String) {
+        handleCharacterTap(text)
+    }
+
+    fun onSuggestionTap(candidate: SuggestionCandidate) {
+        val state = _uiState.value
+        val ic = bridge ?: return
+        val prevWord = extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+
+        when {
+            state.composingWord.isNotEmpty() -> {
+                ic.commitText(candidate.word + " ", 1)
+                lastAutoCorrection = null
+                lastGlidedWord = null
+                learnWordAsync(candidate.word, prevWord, state.language, explicitConfirm = true, state.policy)
+            }
+            lastGlidedWord != null -> {
+                val rec = lastGlidedWord!!
+                ic.deleteSurroundingText(rec.word.length, 0)
+                val replacement = if (rec.word.firstOrNull()?.isUpperCase() == true) {
+                    candidate.word.replaceFirstChar { it.uppercaseChar() }
+                } else {
+                    candidate.word
+                }
+                ic.commitText(replacement, 1)
+                lastGlidedWord = rec.copy(word = replacement)
+                learnWordAsync(replacement, prevWord, state.language, explicitConfirm = true, state.policy)
+            }
+            else -> {
+                // Next-word prediction chip
+                val before = ic.getTextBeforeCursor(1)
+                val prefixSpace = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                ic.commitText(prefixSpace + candidate.word + " ", 1)
+                learnWordAsync(candidate.word, prevWord, state.language, explicitConfirm = false, state.policy)
+            }
+        }
+
+        val nextShift = computeAutoCapShift(state.layer)
+        _uiState.update {
+            it.copy(
+                composingWord = "",
+                shiftState = nextShift,
+                undoRestoreText = null,
+                layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+            )
+        }
+        if (state.policy.allowSuggestions && settings.showSuggestions && settings.nextWordPrediction) {
+            refreshSuggestions(composing = "")
+        }
+    }
+
+    fun onGlideComplete(points: List<GlidePoint>, geometry: LayoutGeometry) {
+        val state = _uiState.value
+        if (!state.policy.allowGlide || !settings.glideTypingEnabled || state.layer != KeyboardLayer.LETTERS) return
+        val ic = bridge ?: return
+
+        commitComposingVerbatim()
+        val prevWord = extractPreviousWord(ic, excludeComposingLen = 0)
+        val candidates = glideDecoder.decode(
+            points = points,
+            previousWord = prevWord,
+            language = state.language,
+            geometry = geometry,
+            allowUserHistory = state.policy.allowPersonalRead,
+            hideOffensive = settings.hideOffensiveWords,
+            maxResults = 3,
+        )
+        val top = candidates.firstOrNull() ?: return
+
+        val before = ic.getTextBeforeCursor(2)
+        val needsSpace = before.isNotEmpty() && !before.last().isWhitespace() && before.last() !in setOf('(', '[', '{', '"', '«', '\n')
+        val cased = when (state.shiftState) {
+            ShiftState.CAPS_LOCK -> top.word.uppercase()
+            ShiftState.ONCE -> top.word.replaceFirstChar { it.uppercaseChar() }
+            ShiftState.OFF -> top.word
+        }
+
+        ic.commitText((if (needsSpace) " " else "") + cased, 1)
+        lastGlidedWord = GlidedWordRecord(word = cased, addedLeadingSpace = needsSpace)
+        lastAutoCorrection = null
+        learnWordAsync(cased, prevWord, state.language, explicitConfirm = false, state.policy)
+
+        val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
+        _uiState.update {
+            it.copy(
+                composingWord = "",
+                shiftState = nextShift,
+                suggestions = if (settings.showSuggestions && state.policy.allowSuggestions) candidates else emptyList(),
+                shouldAutoCorrect = false,
+                undoRestoreText = null,
+                showToolbarExpanded = false,
+                layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+            )
+        }
+    }
+
+    fun onSpacebarCursorMove(deltaChars: Int) {
+        if (!settings.spacebarCursorControl || deltaChars == 0) return
+        commitComposingVerbatim()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+        bridge?.moveCursorBy(deltaChars)
+    }
+
+    fun onBackspaceSwipeDeleteWord() {
+        if (!settings.backspaceSwipeDelete) return
+        val ic = bridge ?: return
+        commitComposingVerbatim()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+
+        val before = ic.getTextBeforeCursor(64)
+        if (before.isEmpty()) return
+
+        var cut = before.length
+        while (cut > 0 && before[cut - 1] == ' ') cut--
+        while (cut > 0 && !before[cut - 1].isWhitespace()) cut--
+        val deleteLen = before.length - cut
+        if (deleteLen <= 0) return
+
+        val deletedChunk = before.substring(cut)
+        ic.deleteSurroundingText(deleteLen, 0)
+        _uiState.update { state ->
+            val combined = deletedChunk + (state.undoRestoreText ?: "")
+            state.copy(
+                undoRestoreText = combined,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+            )
+        }
+    }
+
+    fun onRestoreDeletedWords() {
+        val text = _uiState.value.undoRestoreText ?: return
+        bridge?.commitText(text, 1)
+        _uiState.update { it.copy(undoRestoreText = null) }
+    }
+
+    private fun handleCharacterTap(text: String) {
+        val ic = bridge ?: return
+        val state = _uiState.value
+        lastAutoCorrection = null
+        lastGlidedWord = null
+
+        val isWordChar = text.length == 1 && (text[0].isLetter() || (text[0] == '\'' && state.composingWord.isNotEmpty()))
+        if (isWordChar && state.policy.allowSuggestions && state.layer == KeyboardLayer.LETTERS) {
+            val nextComposing = state.composingWord + text
+            ic.setComposingText(nextComposing, 1)
+            val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
+            _uiState.update {
+                it.copy(
+                    composingWord = nextComposing,
+                    shiftState = nextShift,
+                    undoRestoreText = null,
+                    showToolbarExpanded = false,
+                    layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+                )
+            }
+            refreshSuggestions(nextComposing)
+        } else {
+            // Punctuation / digit / password / symbol commit
+            val isPunct = text.length == 1 && text[0] in setOf('.', ',', '!', '?', ';', ':')
+            if (state.composingWord.isNotEmpty()) {
+                if (isPunct && settings.autoCorrect && state.shouldAutoCorrect && state.suggestions.isNotEmpty()) {
+                    val corrected = state.suggestions.first().word
+                    val prev = extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+                    ic.commitText(corrected + text, 1)
+                    lastAutoCorrection = AutoCorrectionRecord(state.composingWord, corrected, text)
+                    learnWordAsync(corrected, prev, state.language, explicitConfirm = false, state.policy)
+                } else {
+                    val prev = extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+                    ic.commitText(state.composingWord + text, 1)
+                    learnWordAsync(state.composingWord, prev, state.language, explicitConfirm = false, state.policy)
+                }
+            } else {
+                ic.commitText(text, 1)
+            }
+
+            val nextShift = when {
+                state.shiftState == ShiftState.CAPS_LOCK -> ShiftState.CAPS_LOCK
+                state.shiftState == ShiftState.ONCE -> ShiftState.OFF
+                else -> computeAutoCapShift(state.layer)
+            }
+            _uiState.update {
+                it.copy(
+                    composingWord = "",
+                    shiftState = nextShift,
+                    undoRestoreText = null,
+                    suggestions = emptyList(),
+                    shouldAutoCorrect = false,
+                    layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+                )
+            }
+        }
+    }
+
+    private fun handleSpaceTap(nowMs: Long) {
+        val ic = bridge ?: return
+        val state = _uiState.value
+        lastGlidedWord = null
+
+        if (state.composingWord.isNotEmpty()) {
+            val prevWord = extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+            val autoCorrect = settings.autoCorrect &&
+                state.policy.allowSuggestions &&
+                state.shouldAutoCorrect &&
+                state.suggestions.isNotEmpty()
+            val committed = if (autoCorrect) state.suggestions.first().word else state.composingWord
+            ic.commitText("$committed ", 1)
+            lastAutoCorrection = if (autoCorrect) {
+                AutoCorrectionRecord(state.composingWord, committed, " ")
+            } else {
+                null
+            }
+            learnWordAsync(committed, prevWord, state.language, explicitConfirm = false, state.policy)
+        } else {
+            lastAutoCorrection = null
+            // Double-space-to-period check
+            val before = ic.getTextBeforeCursor(3)
+            val canDoubleSpace = settings.doubleSpacePeriod &&
+                (nowMs - lastSpaceTapMs) in 1L..600L &&
+                before.length >= 2 &&
+                before.endsWith(" ") &&
+                before[before.length - 2].isLetterOrDigit()
+            if (canDoubleSpace) {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+            } else {
+                ic.commitText(" ", 1)
+            }
+        }
+
+        lastSpaceTapMs = nowMs
+
+        val nextLayer = if (
+            settings.autoReturnToLettersAfterSpace &&
+            (state.layer == KeyboardLayer.SYMBOLS_PRIMARY || state.layer == KeyboardLayer.SYMBOLS_SECONDARY)
+        ) {
+            KeyboardLayer.LETTERS
+        } else {
+            state.layer
+        }
+        val nextShift = computeAutoCapShift(nextLayer)
+
+        _uiState.update {
+            it.copy(
+                composingWord = "",
+                layer = nextLayer,
+                shiftState = nextShift,
+                undoRestoreText = null,
+                shouldAutoCorrect = false,
+                layout = if (nextLayer != it.layer || nextShift != it.shiftState) {
+                    rebuildLayout(it.language, nextLayer, nextShift, it.imeAction, it.fieldContext)
+                } else {
+                    it.layout
+                },
+            )
+        }
+
+        if (state.policy.allowSuggestions && settings.showSuggestions && settings.nextWordPrediction && nextLayer == KeyboardLayer.LETTERS) {
+            refreshSuggestions(composing = "")
+        } else {
+            _uiState.update { it.copy(suggestions = emptyList()) }
+        }
+    }
+
+    private fun handleBackspaceTap() {
+        val ic = bridge ?: return
+        val state = _uiState.value
+
+        // 1. Revert last autocorrect in 1 tap
+        val autoRec = lastAutoCorrection
+        if (autoRec != null && state.composingWord.isEmpty()) {
+            val expectedSuffix = autoRec.corrected + autoRec.trailingSeparator
+            val before = ic.getTextBeforeCursor(expectedSuffix.length)
+            if (before == expectedSuffix) {
+                ic.deleteSurroundingText(expectedSuffix.length, 0)
+                ic.setComposingText(autoRec.original, 1)
+                lastAutoCorrection = null
+                _uiState.update { it.copy(composingWord = autoRec.original, undoRestoreText = null) }
+                refreshSuggestions(autoRec.original)
+                return
+            }
+            lastAutoCorrection = null
+        }
+
+        // 2. Undo whole glided word in 1 tap
+        val glideRec = lastGlidedWord
+        if (glideRec != null && state.composingWord.isEmpty()) {
+            val deleteCount = glideRec.word.length + if (glideRec.addedLeadingSpace) 1 else 0
+            val expected = (if (glideRec.addedLeadingSpace) " " else "") + glideRec.word
+            if (ic.getTextBeforeCursor(deleteCount) == expected) {
+                ic.deleteSurroundingText(deleteCount, 0)
+                lastGlidedWord = null
+                _uiState.update { it.copy(suggestions = emptyList(), undoRestoreText = null) }
+                return
+            }
+            lastGlidedWord = null
+        }
+
+        // 3. Delete last code point from composing word
+        if (state.composingWord.isNotEmpty()) {
+            val trimmed = removeLastCodePoint(state.composingWord)
+            if (trimmed.isEmpty()) {
+                ic.commitText("", 1)
+            } else {
+                ic.setComposingText(trimmed, 1)
+            }
+            _uiState.update { it.copy(composingWord = trimmed, undoRestoreText = null) }
+            if (state.policy.allowSuggestions && settings.showSuggestions) {
+                refreshSuggestions(trimmed)
+            }
+            return
+        }
+
+        // 4. Surrogate-pair & variation-selector safe delete before cursor
+        val before = ic.getTextBeforeCursor(8)
+        if (before.isEmpty()) {
+            ic.sendBackspaceKeyEvent()
+        } else {
+            val deleteUnits = lastGraphemeLength(before)
+            ic.deleteSurroundingText(deleteUnits, 0)
+        }
+
+        val nextShift = computeAutoCapShift(state.layer)
+        _uiState.update {
+            it.copy(
+                shiftState = nextShift,
+                layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+            )
+        }
+    }
+
+    private fun handleShiftTap(nowMs: Long) {
+        val state = _uiState.value
+        val next = when (state.shiftState) {
+            ShiftState.OFF -> ShiftState.ONCE
+            ShiftState.ONCE -> if (nowMs - lastShiftTapMs <= 400L) ShiftState.CAPS_LOCK else ShiftState.OFF
+            ShiftState.CAPS_LOCK -> ShiftState.OFF
+        }
+        lastShiftTapMs = nowMs
+        _uiState.update {
+            it.copy(
+                shiftState = next,
+                layout = rebuildLayout(it.language, it.layer, next, it.imeAction, it.fieldContext),
+            )
+        }
+    }
+
+    private fun handleGlobeTap() {
+        val langs = settings.enabledLanguages
+        if (langs.size <= 1) {
+            onSwitchSystemIme()
+            return
+        }
+        commitComposingVerbatim()
+        val state = _uiState.value
+        val nextIdx = (langs.indexOf(state.language) + 1) % langs.size
+        val nextLang = langs[nextIdx]
+        onLanguageChanged(nextLang)
+        _uiState.update {
+            it.copy(
+                language = nextLang,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                layout = rebuildLayout(nextLang, it.layer, it.shiftState, it.imeAction, it.fieldContext),
+            )
+        }
+        if (state.policy.allowSuggestions && settings.showSuggestions && settings.nextWordPrediction) {
+            refreshSuggestions(composing = "")
+        }
+    }
+
+    private fun handleSwitchLayer(target: KeyboardLayer) {
+        commitComposingVerbatim()
+        val state = _uiState.value
+        val nextShift = if (target == KeyboardLayer.LETTERS) computeAutoCapShift(target) else ShiftState.OFF
+        _uiState.update {
+            it.copy(
+                layer = target,
+                shiftState = nextShift,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                layout = rebuildLayout(it.language, target, nextShift, it.imeAction, it.fieldContext),
+            )
+        }
+    }
+
+    private fun handleImeAction(actionType: ImeActionType) {
+        commitComposingVerbatim()
+        lastAutoCorrection = null
+        lastGlidedWord = null
+        bridge?.performEditorAction(actionType)
+        _uiState.update { it.copy(composingWord = "", suggestions = emptyList(), undoRestoreText = null) }
+    }
+
+    private fun commitComposingVerbatim() {
+        val state = _uiState.value
+        if (state.composingWord.isNotEmpty()) {
+            bridge?.finishComposingText()
+            _uiState.update { it.copy(composingWord = "", shouldAutoCorrect = false) }
+        }
+    }
+
+    private fun refreshSuggestions(composing: String) {
+        val state = _uiState.value
+        if (!state.policy.allowSuggestions || !settings.showSuggestions) {
+            _uiState.update { it.copy(suggestions = emptyList(), shouldAutoCorrect = false) }
+            return
+        }
+        if (composing.isEmpty() && !settings.nextWordPrediction) {
+            _uiState.update { it.copy(suggestions = emptyList(), shouldAutoCorrect = false) }
+            return
+        }
+        val prevWord = bridge?.let { extractPreviousWord(it, excludeComposingLen = composing.length) }
+        val result = suggestionEngine.suggest(
+            composing = composing,
+            previousWord = prevWord,
+            language = state.language,
+            allowUserHistory = state.policy.allowPersonalRead,
+            hideOffensive = settings.hideOffensiveWords,
+            maxResults = 3,
+        )
+        _uiState.update {
+            it.copy(
+                suggestions = result.candidates,
+                shouldAutoCorrect = result.shouldAutoCorrect,
+            )
+        }
+    }
+
+    private fun learnWordAsync(
+        word: String,
+        previousWord: String?,
+        language: KeyboardLanguage,
+        explicitConfirm: Boolean,
+        policy: InputPolicy,
+    ) {
+        if (!policy.allowLearning) return
+        scope.launch {
+            onWordCommitted(word, previousWord, language, explicitConfirm, policy)
+        }
+    }
+
+    private fun computeAutoCapShift(layer: KeyboardLayer): ShiftState {
+        if (layer != KeyboardLayer.LETTERS || !settings.autoCapitalize) return ShiftState.OFF
+        return when (autoCapMode) {
+            AutoCapMode.NONE -> ShiftState.OFF
+            AutoCapMode.CHARACTERS -> ShiftState.CAPS_LOCK
+            AutoCapMode.WORDS -> {
+                val before = bridge?.getTextBeforeCursor(2).orEmpty()
+                if (before.isEmpty() || before.last().isWhitespace()) ShiftState.ONCE else ShiftState.OFF
+            }
+            AutoCapMode.SENTENCES -> {
+                val before = bridge?.getTextBeforeCursor(4).orEmpty()
+                val trimmed = before.trimEnd(' ')
+                when {
+                    before.isEmpty() -> ShiftState.ONCE
+                    before.endsWith('\n') -> ShiftState.ONCE
+                    before.endsWith(' ') && trimmed.isNotEmpty() && trimmed.last() in setOf('.', '!', '?') -> ShiftState.ONCE
+                    else -> ShiftState.OFF
+                }
+            }
+        }
+    }
+
+    private fun extractPreviousWord(ic: InputConnectionBridge, excludeComposingLen: Int): String? {
+        val raw = ic.getTextBeforeCursor(40 + excludeComposingLen)
+        val withoutComposing = if (excludeComposingLen > 0 && raw.length >= excludeComposingLen) {
+            raw.dropLast(excludeComposingLen)
+        } else {
+            raw
+        }
+        val trimmed = withoutComposing.trimEnd()
+        if (trimmed.isEmpty()) return null
+        val lastBreak = trimmed.indexOfLast { !it.isLetter() && it != '\'' && it != '-' }
+        val word = if (lastBreak >= 0) trimmed.substring(lastBreak + 1) else trimmed
+        return word.takeIf { it.isNotEmpty() }
+    }
+
+    private fun rebuildLayout(
+        language: KeyboardLanguage,
+        layer: KeyboardLayer,
+        shiftState: ShiftState,
+        imeAction: ImeActionType,
+        fieldContext: FieldContext,
+    ): KeyboardLayout = KeyboardLayoutBuilder.build(
+        language = language,
+        layer = layer,
+        shiftState = shiftState,
+        showNumberRow = settings.showNumberRow,
+        imeAction = imeAction,
+        fieldContext = fieldContext,
+    )
+
+    companion object {
+        internal fun removeLastCodePoint(s: String): String {
+            if (s.isEmpty()) return s
+            val cpCount = Character.charCount(Character.codePointBefore(s, s.length))
+            return s.substring(0, (s.length - cpCount).coerceAtLeast(0))
+        }
+
+        /**
+         * Deletes one full visual character / emoji cluster (surrogate pair, variation selector,
+         * or ZWJ sequence) so Backspace never leaves orphaned UTF-16 surrogates.
+         */
+        internal fun lastGraphemeLength(text: String): Int {
+            if (text.isEmpty()) return 0
+            var idx = text.length
+            // Step back one code point
+            idx -= Character.charCount(Character.codePointBefore(text, idx))
+            // Consume preceding base if trailing variation selector (FE0F) or skin-tone modifier
+            while (idx > 0) {
+                val nextCp = Character.codePointAt(text, idx)
+                val isModifier = nextCp == 0xFE0F || nextCp == 0x200D || nextCp in 0x1F3FB..0x1F3FF
+                val prevCp = Character.codePointBefore(text, idx)
+                if (isModifier || prevCp == 0x200D) {
+                    idx -= Character.charCount(prevCp)
+                } else {
+                    break
+                }
+            }
+            return text.length - idx
+        }
+    }
+}
