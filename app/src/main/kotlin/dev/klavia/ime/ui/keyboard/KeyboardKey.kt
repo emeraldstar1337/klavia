@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.klavia.core.model.ImeActionType
 import dev.klavia.core.model.KeyAction
+import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeySpec
 import dev.klavia.core.model.KeyVisualRole
 import dev.klavia.core.model.ShiftState
@@ -55,8 +56,13 @@ fun KeyboardKeyCell(
     shiftState: ShiftState,
     showBorders: Boolean,
     rowHeightDp: Int,
+    keyCornerStyle: KeyCornerStyle = KeyCornerStyle.CAPSULE,
     modifier: Modifier = Modifier,
 ) {
+    if (key.role == KeyVisualRole.SPACER) {
+        Box(modifier = modifier.fillMaxHeight())
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
@@ -67,6 +73,7 @@ fun KeyboardKeyCell(
         KeyVisualRole.MODIFIER -> colors.secondaryContainer
         KeyVisualRole.SHIFT_TOGGLE -> if (isShiftActive) colors.primary else colors.secondaryContainer
         KeyVisualRole.PRIMARY_ACTION -> colors.primary
+        KeyVisualRole.SPACER -> Color.Transparent
     }
 
     val contentColor = when (key.role) {
@@ -75,6 +82,7 @@ fun KeyboardKeyCell(
         KeyVisualRole.MODIFIER -> colors.onSecondaryContainer
         KeyVisualRole.SHIFT_TOGGLE -> if (isShiftActive) colors.onPrimary else colors.onSecondaryContainer
         KeyVisualRole.PRIMARY_ACTION -> colors.onPrimary
+        KeyVisualRole.SPACER -> Color.Transparent
     }
 
     // M3 pressed state layer: +10% content color over container via effects spring (zero overshoot)
@@ -89,19 +97,22 @@ fun KeyboardKeyCell(
         label = "keyBg",
     )
 
+    val letterRestCorner = keyCornerStyle.restRadiusDp.dp
+    val modifierRestCorner = if (keyCornerStyle == KeyCornerStyle.SOFT_SQUARE) 12.dp else KlaviaDirectionBTokens.ModifierRestRadius
+
     val targetCorner = when {
         isPressed && key.role == KeyVisualRole.PRIMARY_ACTION -> KlaviaDirectionBTokens.PrimaryActionPressedRadius
         isPressed && key.role == KeyVisualRole.NUMPAD_DIGIT -> KlaviaDirectionBTokens.NumpadPressedRadius
         isPressed -> KlaviaDirectionBTokens.LetterPressedRadius
-        key.role == KeyVisualRole.PRIMARY_ACTION -> KlaviaDirectionBTokens.PrimaryActionRestRadius
+        key.role == KeyVisualRole.PRIMARY_ACTION -> if (keyCornerStyle == KeyCornerStyle.SOFT_SQUARE) 14.dp else KlaviaDirectionBTokens.PrimaryActionRestRadius
         key.role == KeyVisualRole.SHIFT_TOGGLE -> if (isShiftActive) {
             KlaviaDirectionBTokens.ToggleSelectedRadius
         } else {
-            KlaviaDirectionBTokens.ModifierRestRadius
+            modifierRestCorner
         }
-        key.role == KeyVisualRole.MODIFIER || key.role == KeyVisualRole.SPACE -> KlaviaDirectionBTokens.ModifierRestRadius
-        key.role == KeyVisualRole.NUMPAD_DIGIT -> KlaviaDirectionBTokens.NumpadRestRadius
-        else -> KlaviaDirectionBTokens.LetterRestRadius
+        key.role == KeyVisualRole.MODIFIER || key.role == KeyVisualRole.SPACE -> modifierRestCorner
+        key.role == KeyVisualRole.NUMPAD_DIGIT -> letterRestCorner
+        else -> letterRestCorner
     }
 
     val cornerRadius by animateDpAsState(
@@ -305,5 +316,6 @@ private fun KeyFaceContent(
                 }
             }
         }
+        KeyAction.Spacer -> Unit
     }
 }

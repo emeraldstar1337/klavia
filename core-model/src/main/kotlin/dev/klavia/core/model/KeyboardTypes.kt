@@ -3,9 +3,14 @@ package dev.klavia.core.model
 enum class KeyboardLanguage(
     val code: String,
     val displayName: String,
+    val layoutLabelRu: String,
 ) {
-    RU(code = "ru", displayName = "Русский"),
-    EN(code = "en", displayName = "English"),
+    RU(code = "ru", displayName = "Русский", layoutLabelRu = "ЙЦУКЕН"),
+    EN(code = "en", displayName = "English", layoutLabelRu = "QWERTY"),
+    UK(code = "uk", displayName = "Українська", layoutLabelRu = "ЙЦУКЕН (і/ї/є)"),
+    DE(code = "de", displayName = "Deutsch", layoutLabelRu = "QWERTZ (ä/ö/ü/ß)"),
+    FR(code = "fr", displayName = "Français", layoutLabelRu = "AZERTY (é/è/ç)"),
+    ES(code = "es", displayName = "Español", layoutLabelRu = "QWERTY (ñ/á/¡/¿)"),
 }
 
 enum class KeyboardLayer {
@@ -57,6 +62,7 @@ enum class KeyVisualRole {
     SPACE,
     PRIMARY_ACTION,
     NUMPAD_DIGIT,
+    SPACER,
 }
 
 sealed interface KeyAction {
@@ -67,6 +73,7 @@ sealed interface KeyAction {
     data object Globe : KeyAction
     data class SwitchLayer(val target: KeyboardLayer) : KeyAction
     data class ImeAction(val actionType: ImeActionType) : KeyAction
+    data object Spacer : KeyAction
 }
 
 data class KeySpec(

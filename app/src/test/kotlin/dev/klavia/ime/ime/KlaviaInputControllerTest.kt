@@ -300,4 +300,120 @@ class KlaviaInputControllerTest {
         "50+50".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
         assertNull(controller.uiState.value.inlineMath)
     }
+
+    @Test
+    fun movingCursorEarlierWithOnUpdateSelectionTypesAtCursorNotEnd() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        // Type "привет мир" where "мир" stays as an active composing span (indices 7..10)
+        "привет".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        controller.onKeyTap(KeyAction.Space)
+        "мир".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("привет мир", bridge.fullText)
+        assertEquals("мир", controller.uiState.value.composingWord)
+        assertEquals(7, bridge.composingStart)
+        assertEquals(10, bridge.composingEnd)
+
+        // User taps between "привет " and "мир" (cursor moves to index 7 while composing span is still 7..10)
+        bridge.cursor = 7
+        controller.onUpdateSelection(
+            newSelStart = 7,
+            newSelEnd = 7,
+            candidatesStart = bridge.composingStart,
+            candidatesEnd = bridge.composingEnd,
+        )
+        assertEquals("", controller.uiState.value.composingWord)
+        assertEquals(-1, bridge.composingStart)
+
+        // Typing "мой " must insert at cursor (index 7), NOT teleport to the end!
+        "мой".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        controller.onKeyTap(KeyAction.Space)
+        assertEquals("привет мой мир", bridge.fullText)
+    }
+
+    @Test
+    fun movingCursorWithoutOnUpdateSelectionStillTypesAndBackspacesAtLiveCursor() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        "привет".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        controller.onKeyTap(KeyAction.Space)
+        "мир".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("привет мир", bridge.fullText)
+
+        // Simulate a buggy editor/WebView that moves cursor to 0 without sending onUpdateSelection
+        bridge.cursor = 0
+        "эй".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        controller.onKeyTap(KeyAction.Space)
+        assertEquals("эй привет мир", bridge.fullText)
+
+        // Now compose a word at index 3, move cursor to index 2 without onUpdateSelection, and press Backspace
+        "о".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("эй опривет мир", bridge.fullText)
+        bridge.cursor = 2
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("э опривет мир", bridge.fullText)
+    }
+
+    @Test
+    fun asyncOnUpdateSelectionAfterAutoCorrectPreservesOneTapBackspaceUndo() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_SEND)
+
+        "привнт".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        controller.onKeyTap(KeyAction.Space)
+        assertEquals("привет ", bridge.fullText)
+
+        // Android delivers async onUpdateSelection right after commitText("привет ", 1)
+        controller.onUpdateSelection(
+            newSelStart = bridge.cursor,
+            newSelEnd = bridge.cursor,
+            candidatesStart = -1,
+            candidatesEnd = -1,
+        )
+
+        // 1-tap Backspace must STILL undo the autocorrection back to "привнт"
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("привнт", bridge.fullText)
+    }
+
+    @Test
+    fun midWordInsertionAndBackspacingIntoCommittedWordWorkCleanly() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        bridge.commitText("привет")
+        // Place cursor right in the middle of "привет" (after "при") and insert "X"
+        bridge.cursor = 3
+        controller.onUpdateSelection(3, 3, -1, -1)
+        controller.onKeyTap(KeyAction.Character("X"))
+        assertEquals("приXвет", bridge.fullText)
+        assertEquals("", controller.uiState.value.composingWord)
+
+        // Reset to committed word "привнт " -> backspace space -> trailing stem is "привнт" -> tap "привет"
+        bridge.deleteSurroundingText(bridge.fullText.length, bridge.fullText.length)
+        bridge.commitText("привнт ")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("привнт", bridge.fullText)
+        assertEquals("привет", controller.uiState.value.suggestions.first().word)
+        controller.onSuggestionTap(controller.uiState.value.suggestions.first())
+        assertEquals("привет ", bridge.fullText)
+    }
+
+    @Test
+    fun setSplitLayoutActiveUpdatesLayoutWithSpacersAndDualSpacebars() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        assertTrue(controller.uiState.value.layout.rows.flatten().none { it.action == KeyAction.Spacer })
+        controller.setSplitLayoutActive(true)
+        assertTrue(controller.uiState.value.layout.rows.all { row -> row.any { it.action == KeyAction.Spacer } })
+        assertEquals(2, controller.uiState.value.layout.rows.last().count { it.action == KeyAction.Space })
+    }
 }

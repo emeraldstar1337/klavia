@@ -113,7 +113,9 @@ class KlaviaInputMethodService :
         emojiPack = Noto3dEmojiPack(this).also { it.startPreload(serviceScope) }
         val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, EmptyUserDictionarySource)
         val glideDecoder = Shark2GlideDecoder(dictionaryRepository, EmptyUserDictionarySource)
-        dictionaryRepository.startPreload { lang, geo ->
+        dictionaryRepository.startPreload(
+            languages = prefsRepository.settings.value.enabledLanguages,
+        ) { lang, geo ->
             glideDecoder.warmUp(lang, geo)
         }
 
@@ -144,6 +146,7 @@ class KlaviaInputMethodService :
         serviceScope.launch {
             prefsRepository.settings.collectLatest { settings ->
                 controller.updateSettings(settings)
+                dictionaryRepository.syncEnabledLanguages(settings.enabledLanguages)
             }
         }
     }
@@ -193,6 +196,14 @@ class KlaviaInputMethodService :
                     onToggleIncognito = {
                         controller.onToggleIncognito()
                         refreshAuxiliaryData()
+                    },
+                    onSetOneHandedMode = { mode ->
+                        serviceScope.launch {
+                            prefsRepository.update { it.copy(oneHandedMode = mode) }
+                        }
+                    },
+                    onSplitModeChanged = { split ->
+                        controller.setSplitLayoutActive(split)
                     },
                     onEmojiSelected = { emoji ->
                         controller.onCommitDirectText(emoji)
@@ -261,7 +272,25 @@ class KlaviaInputMethodService :
             imeOptions = info.imeOptions,
             hintText = hintPieces,
         )
+        dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
         refreshAuxiliaryData()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        controller.onUpdateSelection(
+            newSelStart = newSelStart,
+            newSelEnd = newSelEnd,
+            candidatesStart = candidatesStart,
+            candidatesEnd = candidatesEnd,
+        )
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {

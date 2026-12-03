@@ -359,4 +359,48 @@ class KlaviaSuggestionEngineTest {
         assertTrue("Expected rich RU bigram graph (>30k), got ${ruDict.bigramCount}", ruDict.bigramCount >= 30_000)
         assertTrue("Expected rich EN bigram graph (>30k), got ${enDict.bigramCount}", enDict.bigramCount >= 30_000)
     }
+
+    @Test
+    fun v2ContextSeededBigramsAndStandaloneEnglishICapitalization() {
+        val engine = buildEngine()
+
+        // Context-seeded bigram completion: "доброе" + "у" -> surfaces "утро"
+        val afterDobroeU = engine.suggest(
+            composing = "у",
+            previousWord = "доброе",
+            language = KeyboardLanguage.RU,
+            allowUserHistory = false,
+            hideOffensive = true,
+        )
+        assertTrue(
+            "Expected 'утро' when typing 'у' after 'доброе', got ${afterDobroeU.candidates}",
+            afterDobroeU.candidates.any { it.word == "утро" },
+        )
+
+        // Context-seeded bigram completion in EN: "thank" + "y" -> "you"
+        val afterThankY = engine.suggest(
+            composing = "y",
+            previousWord = "thank",
+            language = KeyboardLanguage.EN,
+            allowUserHistory = false,
+            hideOffensive = true,
+        )
+        assertEquals(
+            "Expected 'you' first when typing 'y' after 'thank', got ${afterThankY.candidates}",
+            "you",
+            afterThankY.candidates.first().word,
+        )
+
+        // Standalone lowercase English "i" auto-capitalizes to "I"
+        val standaloneI = engine.suggest(
+            composing = "i",
+            previousWord = "and",
+            language = KeyboardLanguage.EN,
+            allowUserHistory = false,
+            hideOffensive = true,
+        )
+        assertEquals("Expected 'I' for standalone English 'i', got ${standaloneI.candidates}", "I", standaloneI.candidates.first().word)
+        assertTrue("Standalone English 'i' should auto-capitalize to 'I'", standaloneI.shouldAutoCorrect)
+        assertTrue("Verbatim 'i' remains tappable", standaloneI.candidates.any { it.word == "i" })
+    }
 }

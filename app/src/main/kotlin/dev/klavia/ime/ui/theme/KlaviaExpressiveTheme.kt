@@ -110,6 +110,8 @@ fun KlaviaExpressiveTheme(
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     incognito: Boolean = false,
+    amoledBlack: Boolean = false,
+    customAccentArgb: Long? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -125,6 +127,8 @@ fun KlaviaExpressiveTheme(
         useDynamicColor = useDynamicColor,
         darkTheme = darkTheme,
         incognito = incognito,
+        amoledBlack = amoledBlack,
+        customAccentArgb = customAccentArgb,
     )
 
     val motion = MotionScheme.expressive()

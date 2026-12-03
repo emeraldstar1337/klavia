@@ -158,4 +158,77 @@ class KeyboardLayoutBuilderTest {
         assertTrue(phone.rows.flatten().any { it.label == "#" })
         assertTrue(phone.rows.flatten().any { it.label == "+" })
     }
+
+    @Test
+    fun ukDeFrEsLayoutsHaveExpectedKeysAndAlternates() {
+        val uk = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.UK,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        )
+        assertTrue(uk.rows[1].any { it.label == "і" && "ї" in it.alternates })
+        assertTrue(uk.rows[1].any { it.label == "є" })
+        assertTrue(uk.rows[0].any { it.label == "г" && "ґ" in it.alternates })
+
+        val de = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.DE,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        )
+        assertEquals("z", de.rows[0][5].label)
+        assertEquals("y", de.rows[2][1].label)
+        assertTrue(de.rows[1].any { it.label == "s" && "ß" in it.alternates })
+        assertTrue(de.rows[0].any { it.label == "u" && "ü" in it.alternates })
+
+        val fr = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.FR,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        )
+        assertEquals(listOf("a", "z", "e", "r", "t", "y"), fr.rows[0].take(6).map { it.label })
+        assertEquals("q", fr.rows[1].first().label)
+        assertEquals("m", fr.rows[1].last().label)
+        assertTrue(fr.rows[2].any { it.label == "c" && "ç" in it.alternates })
+
+        val es = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.ES,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        )
+        assertEquals("ñ", es.rows[1].last().label)
+        assertTrue(es.rows[2].any { it.label == "n" && "¡" in it.alternates })
+        assertTrue(es.rows[2].any { it.label == "m" && "¿" in it.alternates })
+    }
+
+    @Test
+    fun splitModeInsertsCenterSpacersAndDualSpacebars() {
+        val split = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = true,
+            imeAction = ImeActionType.SEND,
+            fieldContext = FieldContext.NORMAL,
+            splitMode = true,
+        )
+        assertEquals(5, split.rows.size)
+        for ((index, row) in split.rows.withIndex()) {
+            val spacers = row.filter { it.action == KeyAction.Spacer && it.role == KeyVisualRole.SPACER }
+            assertEquals("Row $index must have exactly one center spacer", 1, spacers.size)
+        }
+        val bottomSpaces = split.rows.last().filter { it.action == KeyAction.Space }
+        assertEquals("Split bottom row must have two Spacebar halves", 2, bottomSpaces.size)
+    }
 }

@@ -1,0 +1,6 @@
+- Fixed cursor jumping to end of message when moving the cursor mid-text.
+- Added toggles to expand/highlight the primary suggestion and pick a custom highlight color.
+- Added one-handed mode (left/right + side dock) and split layout for wide screens.
+- Added custom accent theme editor, AMOLED pure black mode, and key corner style selector.
+- Added UK, DE, FR, ES layouts and 100% offline local dictionary import (.kdict/.combined/.txt).
+- Refined T9 bigram context seeding and standalone English "i" -> "I" capitalization.

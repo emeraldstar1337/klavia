@@ -7,14 +7,20 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +30,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Keyboard
@@ -38,8 +47,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,8 +59,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,26 +71,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import dev.klavia.core.model.HapticStrength
+import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeyboardHeightPreset
 import dev.klavia.core.model.KeyboardLanguage
 import dev.klavia.core.model.KlaviaSettings
+import dev.klavia.core.model.OneHandedMode
 import dev.klavia.core.model.ThemeMode
 import dev.klavia.core.model.ThemePalette
 import dev.klavia.ime.R
+import dev.klavia.ime.data.DictionaryImportResult
 import dev.klavia.ime.data.DirectBootStorageGateway
+import dev.klavia.ime.data.ImportedDictInfo
+import dev.klavia.ime.data.ImportedDictionaryManager
 import dev.klavia.ime.data.KlaviaStorageProvider
 import dev.klavia.ime.data.PreferencesRepository
 import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaExpressiveTheme
+import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 import kotlinx.coroutines.launch
 
 class SettingsActivity : ComponentActivity() {
@@ -98,6 +121,8 @@ class SettingsActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 useDynamicColor = settings.useDynamicColor,
                 incognito = false,
+                amoledBlack = settings.amoledBlack,
+                customAccentArgb = settings.customAccentArgb,
             ) {
                 KlaviaSettingsScreen(
                     settings = settings,
@@ -111,7 +136,7 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun KlaviaSettingsScreen(
     settings: KlaviaSettings,
@@ -126,6 +151,34 @@ private fun KlaviaSettingsScreen(
     var imeEnabled by remember { mutableStateOf(isKlaviaEnabled(context)) }
     var imeSelected by remember { mutableStateOf(isKlaviaSelected(context)) }
     var sandboxText by remember { mutableStateOf("") }
+
+    var importedDicts by remember { mutableStateOf<Map<KeyboardLanguage, ImportedDictInfo>>(emptyMap()) }
+    var pendingImportLang by remember { mutableStateOf<KeyboardLanguage?>(null) }
+    var importStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    val importPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val lang = pendingImportLang ?: return@rememberLauncherForActivityResult
+        pendingImportLang = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            importStatusMessage = "Импортирую словарь (${lang.displayName})..."
+            when (val res = ImportedDictionaryManager.importFromUri(context, uri, lang)) {
+                is DictionaryImportResult.Success -> {
+                    importedDicts = ImportedDictionaryManager.inspectAll(context)
+                    importStatusMessage = "Готово (${lang.displayName}): ${res.info.wordCount} слов, ${res.info.bigramCount} биграмм"
+                }
+                is DictionaryImportResult.Failure -> {
+                    importStatusMessage = res.reasonRu
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        importedDicts = ImportedDictionaryManager.inspectAll(context)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -152,7 +205,7 @@ private fun KlaviaSettingsScreen(
                 },
                 subtitle = {
                     Text(
-                        text = "Material 3 Expressive · 100% оффлайн",
+                        text = "Material 3 Expressive · v2 · 100% оффлайн",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 },
@@ -186,45 +239,84 @@ private fun KlaviaSettingsScreen(
                 )
             }
 
-            // 2. Appearance & Material 3 Expressive (palette controls live here in Settings)
+            // 2. Appearance, Custom Theme Editor & AMOLED
             item(key = "appearance") {
-                SettingsSectionCard(title = "Внешний вид · Material 3 Expressive") {
+                SettingsSectionCard(title = "Внешний вид и редактор тем") {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         SettingsToggleRow(
                             title = "Dynamic Color (цвета обоев)",
                             subtitle = "Автоматическая M3-палитра системы",
-                            checked = settings.useDynamicColor,
-                            onCheckedChange = { v -> onUpdateSettings { it.copy(useDynamicColor = v) } },
+                            checked = settings.useDynamicColor && settings.customAccentArgb == null,
+                            onCheckedChange = { v ->
+                                onUpdateSettings { it.copy(useDynamicColor = v, customAccentArgb = null) }
+                            },
                         )
                         SectionDivider()
                     }
 
                     Text(
-                        text = "Палитра",
+                        text = "Встроенная палитра",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
                     )
                     PalettePickerRow(
                         selected = settings.palette,
-                        dynamicActive = settings.useDynamicColor,
+                        dynamicOrCustomActive = settings.useDynamicColor || settings.customAccentArgb != null,
                         onSelect = { pal ->
-                            onUpdateSettings { it.copy(useDynamicColor = false, palette = pal) }
+                            onUpdateSettings { it.copy(useDynamicColor = false, customAccentArgb = null, palette = pal) }
                         },
                     )
 
                     Spacer(Modifier.height(12.dp))
+                    SectionDivider()
+                    CustomColorPickerBlock(
+                        title = "Свой цвет акцента темы",
+                        subtitle = if (settings.customAccentArgb != null) "Активна пользовательская тема" else "Выберите любой оттенок для генерации M3E-темы",
+                        selectedArgb = settings.customAccentArgb,
+                        onSelectArgb = { argb ->
+                            onUpdateSettings { it.copy(useDynamicColor = false, customAccentArgb = argb) }
+                        },
+                        onReset = {
+                            onUpdateSettings { it.copy(customAccentArgb = null) }
+                        },
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    SectionDivider()
                     Text(
                         text = "Тема",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 8.dp),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
                     )
                     ConnectedChoiceRow(
                         options = ThemeMode.entries,
                         selected = settings.themeMode,
                         labelOf = { it.displayNameRu },
                         onSelect = { mode -> onUpdateSettings { it.copy(themeMode = mode) } },
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "AMOLED-чёрный фон",
+                        subtitle = "Чисто чёрная подложка #000000 в тёмной теме и Инкогнито",
+                        checked = settings.amoledBlack,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(amoledBlack = v) } },
+                    )
+
+                    SectionDivider()
+                    Text(
+                        text = "Форма клавиш",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                    )
+                    ConnectedChoiceRow(
+                        options = KeyCornerStyle.entries,
+                        selected = settings.keyCornerStyle,
+                        labelOf = { it.displayNameRu },
+                        onSelect = { style -> onUpdateSettings { it.copy(keyCornerStyle = style) } },
                     )
 
                     Spacer(Modifier.height(12.dp))
@@ -259,31 +351,135 @@ private fun KlaviaSettingsScreen(
                 }
             }
 
-            // 3. Languages & Typing
+            // 3. One-Handed & Split Layout
+            item(key = "ergonomics") {
+                SettingsSectionCard(title = "Режим одной рукой и сплит") {
+                    Text(
+                        text = "Режим одной рукой",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    ConnectedChoiceRow(
+                        options = OneHandedMode.entries,
+                        selected = settings.oneHandedMode,
+                        labelOf = { it.displayNameRu },
+                        onSelect = { mode -> onUpdateSettings { it.copy(oneHandedMode = mode) } },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SectionDivider()
+                    SettingsToggleRow(
+                        title = "Разделённая клавиатура на широких экранах",
+                        subtitle = "Автоматический сплит на планшетах, складных экранах и в альбоме (≥600dp)",
+                        checked = settings.splitLayoutOnWideScreens,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(splitLayoutOnWideScreens = v) } },
+                    )
+                    SectionDivider()
+                    SettingsToggleRow(
+                        title = "Всегда использовать разделённую раскладку",
+                        subtitle = "Включает сплит вручную даже на обычном экране",
+                        checked = settings.forceSplitLayout,
+                        onCheckedChange = { v ->
+                            onUpdateSettings {
+                                it.copy(
+                                    forceSplitLayout = v,
+                                    oneHandedMode = if (v) OneHandedMode.OFF else it.oneHandedMode,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+
+            // 4. Languages & Offline Dictionaries
             item(key = "languages") {
-                SettingsSectionCard(title = "Языки и набор") {
+                SettingsSectionCard(title = "Языки и офлайн-словари") {
                     KeyboardLanguage.entries.forEachIndexed { idx, lang ->
                         if (idx > 0) SectionDivider()
                         val enabled = lang in settings.enabledLanguages
-                        SettingsToggleRow(
-                            title = lang.displayName,
-                            subtitle = if (lang == KeyboardLanguage.RU) "ЙЦУКЕН · словарь 65 тыс. слов" else "QWERTY · словарь 55 тыс. слов",
-                            checked = enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateSettings { cur ->
-                                    val next = if (checked) {
-                                        (cur.enabledLanguages + lang).distinct()
-                                    } else {
-                                        (cur.enabledLanguages - lang).ifEmpty { listOf(lang) }
+                        val imported = importedDicts[lang]
+                        val dictStatus = when {
+                            imported != null -> "${lang.layoutLabelRu} · импорт: ${imported.wordCount} слов, ${imported.bigramCount} биграмм"
+                            lang == KeyboardLanguage.RU -> "${lang.layoutLabelRu} · встроенный: 75 тыс. слов, 40 тыс. биграмм"
+                            lang == KeyboardLanguage.EN -> "${lang.layoutLabelRu} · встроенный: 60 тыс. слов, 40 тыс. биграмм"
+                            else -> "${lang.layoutLabelRu} · словарь можно импортировать ниже"
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsToggleRow(
+                                title = lang.displayName,
+                                subtitle = dictStatus,
+                                checked = enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings { cur ->
+                                        val next = if (checked) {
+                                            (cur.enabledLanguages + lang).distinct()
+                                        } else {
+                                            (cur.enabledLanguages - lang).ifEmpty { listOf(lang) }
+                                        }
+                                        cur.copy(
+                                            enabledLanguages = next,
+                                            activeLanguage = if (cur.activeLanguage in next) cur.activeLanguage else next.first(),
+                                        )
                                     }
-                                    cur.copy(
-                                        enabledLanguages = next,
-                                        activeLanguage = if (cur.activeLanguage in next) cur.activeLanguage else next.first(),
+                                },
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingImportLang = lang
+                                        importPickerLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.UploadFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = if (imported != null) "Заменить словарь" else "Импорт .kdict / .combined / .txt",
+                                        style = MaterialTheme.typography.labelMedium,
                                     )
                                 }
-                            },
+                                if (imported != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                ImportedDictionaryManager.deleteImported(context, lang)
+                                                importedDicts = ImportedDictionaryManager.inspectAll(context)
+                                                importStatusMessage = "Импортированный словарь (${lang.displayName}) удалён"
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Удалить импорт",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!importStatusMessage.isNullOrEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = importStatusMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp),
                         )
                     }
+
                     SectionDivider()
                     SettingsToggleRow(
                         title = "Автозаглавная буква",
@@ -322,26 +518,118 @@ private fun KlaviaSettingsScreen(
                 }
             }
 
-            // 4. T9, Suggestions & Gestures
+            // 5. T9, Suggestions (including Primary Suggestion highlight & width controls!) & Gestures
             item(key = "t9_gestures") {
                 SettingsSectionCard(title = "Т9, подсказки и жесты") {
                     SettingsToggleRow(
                         title = "Подсказки слов",
-                        subtitle = "Показывать 3 подсказки между мастер-кнопкой и буфером",
+                        subtitle = "Показывать 3 подсказки и ответы инлайн-калькулятора",
                         checked = settings.showSuggestions,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showSuggestions = v) } },
                     )
                     SectionDivider()
                     SettingsToggleRow(
+                        title = "Растягивать главную подсказку",
+                        subtitle = "Если выкл. — всегда аккуратная сетка из 3 слотов без растягивания на всю строку",
+                        checked = settings.expandPrimarySuggestion,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(expandPrimarySuggestion = v) } },
+                    )
+                    SectionDivider()
+                    SettingsToggleRow(
+                        title = "Выделять цветом главную подсказку",
+                        subtitle = "Если выкл. — главная подсказка остаётся нейтрального цвета",
+                        checked = settings.highlightPrimarySuggestion,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(highlightPrimarySuggestion = v) } },
+                    )
+
+                    if (settings.highlightPrimarySuggestion) {
+                        // Live pill preview + custom highlight color selector
+                        val previewBg = settings.suggestionHighlightArgb?.let { Color(it) }
+                            ?: MaterialTheme.colorScheme.tertiaryContainer
+                        val previewFg = settings.suggestionHighlightArgb?.let { KlaviaColorSchemes.contrastOnColor(Color(it)) }
+                            ?: MaterialTheme.colorScheme.onTertiaryContainer
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                                    .background(previewBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "привет",
+                                    fontFamily = KlaviaGoogleSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = previewFg,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "как",
+                                    fontFamily = KlaviaGoogleSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "дела",
+                                    fontFamily = KlaviaGoogleSans,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+
+                        CustomColorPickerBlock(
+                            title = "Цвет выделения главной подсказки",
+                            subtitle = if (settings.suggestionHighlightArgb != null) "Выбран свой цвет" else "Авто (цвет из активной M3E-темы)",
+                            selectedArgb = settings.suggestionHighlightArgb,
+                            onSelectArgb = { argb ->
+                                onUpdateSettings { it.copy(suggestionHighlightArgb = argb) }
+                            },
+                            onReset = {
+                                onUpdateSettings { it.copy(suggestionHighlightArgb = null) }
+                            },
+                        )
+                    }
+
+                    SectionDivider()
+                    SettingsToggleRow(
                         title = "Автоисправление опечаток",
-                        subtitle = "С учётом соседних клавиш и е/ё; 1 тап Backspace откатывает",
+                        subtitle = "2D-координаты касаний, е/ё и сплит пробелов; 1 тап Backspace откатывает",
                         checked = settings.autoCorrect,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(autoCorrect = v) } },
                     )
                     SectionDivider()
                     SettingsToggleRow(
                         title = "Предсказание следующего слова",
-                        subtitle = "По встроенным оффлайн-биграммам",
+                        subtitle = "По 80 000 встроенных оффлайн-биграмм (RU + EN)",
                         checked = settings.nextWordPrediction,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(nextWordPrediction = v) } },
                     )
@@ -383,7 +671,7 @@ private fun KlaviaSettingsScreen(
                 }
             }
 
-            // 5. Privacy & Clipboard (personal dictionary removed)
+            // 6. Privacy & Clipboard
             item(key = "privacy") {
                 SettingsSectionCard(title = "Приватность и буфер обмена") {
                     SettingsToggleRow(
@@ -404,7 +692,7 @@ private fun KlaviaSettingsScreen(
                 }
             }
 
-            // 6. Open-source & Incognito badge
+            // 7. Open-source & Incognito badge
             item(key = "about") {
                 val burst = MaterialShapes.SoftBurst.toShape()
                 Surface(
@@ -438,13 +726,127 @@ private fun KlaviaSettingsScreen(
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                             )
                             Text(
-                                text = "Без разрешения INTERNET · Инкогнито включается автоматически на полях логина и пароля.",
+                                text = "Без разрешения INTERNET · Инкогнито включается автоматически на полях логина и пароля · 1 721 3D-эмодзи Android 17.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomColorPickerBlock(
+    title: String,
+    subtitle: String,
+    selectedArgb: Long?,
+    onSelectArgb: (Long) -> Unit,
+    onReset: () -> Unit,
+) {
+    val initialHue = remember(selectedArgb) {
+        if (selectedArgb != null) {
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(selectedArgb.toInt(), hsv)
+            hsv[0]
+        } else {
+            160f
+        }
+    }
+    var hue by remember(selectedArgb) { mutableFloatStateOf(initialHue) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (selectedArgb != null) {
+                OutlinedButton(
+                    onClick = onReset,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("Авто", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            KlaviaColorSchemes.CustomColorSwatches.forEach { (label, argb) ->
+                val isSelected = selectedArgb == argb
+                val color = Color(argb)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                        .border(
+                            BorderStroke(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                            ),
+                            CircleShape,
+                        )
+                        .clickable { onSelectArgb(argb) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = label,
+                            tint = KlaviaColorSchemes.contrastOnColor(color),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        val sliderColor = KlaviaColorSchemes.hsvToColor(hue, 0.72f, 0.78f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(sliderColor),
+            )
+            Slider(
+                value = hue,
+                onValueChange = { nextHue ->
+                    hue = nextHue
+                    val argb = KlaviaColorSchemes.hsvToColor(nextHue, 0.72f, 0.76f).toArgb().toLong() and 0xFFFFFFFFL
+                    onSelectArgb(argb)
+                },
+                valueRange = 0f..360f,
+                colors = SliderDefaults.colors(
+                    thumbColor = sliderColor,
+                    activeTrackColor = sliderColor,
+                ),
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -520,7 +922,7 @@ private fun SetupAndSandboxCard(
             OutlinedTextField(
                 value = sandboxText,
                 onValueChange = onSandboxChange,
-                label = { Text("Проверить клавиатуру (Т9, свайп, калькулятор)") },
+                label = { Text("Проверить клавиатуру (Т9, курсор, 50*50, эмодзи)") },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -587,7 +989,7 @@ private fun SectionDivider() {
 @Composable
 private fun PalettePickerRow(
     selected: ThemePalette,
-    dynamicActive: Boolean,
+    dynamicOrCustomActive: Boolean,
     onSelect: (ThemePalette) -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -596,7 +998,7 @@ private fun PalettePickerRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ThemePalette.entries.forEach { pal ->
-            val isChosen = !dynamicActive && selected == pal
+            val isChosen = !dynamicOrCustomActive && selected == pal
             val corner by animateDpAsState(
                 targetValue = if (isChosen) 12.dp else 22.dp,
                 animationSpec = motion.fastSpatialSpec(),

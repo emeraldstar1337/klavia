@@ -1,8 +1,34 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun signingProp(propKey: String, envKey: String): String? =
+    keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingProp("storeFile", "KLAVIA_KEYSTORE_PATH")
+val releaseStorePassword = signingProp("storePassword", "KLAVIA_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProp("keyAlias", "KLAVIA_KEY_ALIAS")
+val releaseKeyPassword = signingProp("keyPassword", "KLAVIA_KEY_PASSWORD")
+val releaseKeystoreFile = releaseStorePath?.let { path ->
+    val f = file(path)
+    if (f.isFile) f else rootProject.file(path).takeIf { it.isFile }
+}
+val hasReleaseSigning = releaseKeystoreFile != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "dev.klavia.ime"
@@ -12,17 +38,32 @@ android {
         applicationId = "dev.klavia.ime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.0.0-alpha07"
+        versionCode = 8
+        versionName = "2.0.0-alpha01"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

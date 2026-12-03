@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
@@ -53,8 +55,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.klavia.core.calc.InlineMathMatch
 import dev.klavia.core.model.ActivePanel
+import dev.klavia.core.model.OneHandedMode
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.ime.R
+import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
 import dev.klavia.ime.ui.theme.KlaviaGoogleSans
 
@@ -77,14 +81,19 @@ fun KlaviaTopBar(
     isComposing: Boolean,
     inlineAutofillViews: List<View>,
     showSuggestionsEnabled: Boolean,
+    expandPrimarySuggestion: Boolean,
+    highlightPrimarySuggestion: Boolean,
+    suggestionHighlightArgb: Long?,
     masterMenuOpen: Boolean,
     activePanel: ActivePanel,
     isIncognito: Boolean,
+    oneHandedMode: OneHandedMode,
     onSuggestionTap: (SuggestionCandidate) -> Unit,
     onInlineMathTap: (replaceExpression: Boolean) -> Unit,
     onToggleMasterMenu: () -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onToggleIncognito: () -> Unit,
+    onToggleOneHanded: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,6 +105,21 @@ fun KlaviaTopBar(
         inlineMath != null && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_MATH
         inlineAutofillViews.isNotEmpty() && !isComposing -> CenterStripMode.INLINE_AUTOFILL
         else -> CenterStripMode.SUGGESTIONS
+    }
+
+    val primaryBg = if (!highlightPrimarySuggestion) {
+        colors.surfaceContainerHigh
+    } else if (suggestionHighlightArgb != null) {
+        Color(suggestionHighlightArgb)
+    } else {
+        colors.tertiaryContainer
+    }
+    val primaryFg = if (!highlightPrimarySuggestion) {
+        colors.onSurface
+    } else if (suggestionHighlightArgb != null) {
+        KlaviaColorSchemes.contrastOnColor(Color(suggestionHighlightArgb))
+    } else {
+        colors.onTertiaryContainer
     }
 
     Row(
@@ -120,7 +144,7 @@ fun KlaviaTopBar(
             )
         }
 
-        // Center: Suggestions / Inline Autofill / Expanded Master Menu (Incognito · Calculator · Settings)
+        // Center: Suggestions / Inline Math / Inline Autofill / Expanded Master Menu
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -138,7 +162,9 @@ fun KlaviaTopBar(
                     CenterStripMode.MASTER_MENU -> {
                         MasterMenuStrip(
                             isIncognito = isIncognito,
+                            oneHandedActive = oneHandedMode != OneHandedMode.OFF,
                             onToggleIncognito = onToggleIncognito,
+                            onToggleOneHanded = onToggleOneHanded,
                             onOpenSettings = onOpenSettings,
                         )
                     }
@@ -154,6 +180,8 @@ fun KlaviaTopBar(
                                     SuggestionPillChip(
                                         word = math.result,
                                         isPrimary = true,
+                                        primaryBg = primaryBg,
+                                        primaryFg = primaryFg,
                                         onClick = { onInlineMathTap(false) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -161,12 +189,16 @@ fun KlaviaTopBar(
                                     SuggestionPillChip(
                                         word = math.result,
                                         isPrimary = true,
+                                        primaryBg = primaryBg,
+                                        primaryFg = primaryFg,
                                         onClick = { onInlineMathTap(true) },
                                         modifier = Modifier.weight(1f),
                                     )
                                     SuggestionPillChip(
                                         word = "= ${math.result}",
                                         isPrimary = false,
+                                        primaryBg = primaryBg,
+                                        primaryFg = primaryFg,
                                         onClick = { onInlineMathTap(false) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -181,18 +213,40 @@ fun KlaviaTopBar(
                     }
                     CenterStripMode.SUGGESTIONS -> {
                         if (showSuggestionsEnabled && suggestions.isNotEmpty() && activePanel == ActivePanel.KEYBOARD) {
+                            val shown = suggestions.take(3)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                suggestions.take(3).forEachIndexed { idx, candidate ->
-                                    SuggestionPillChip(
-                                        word = candidate.word,
-                                        isPrimary = idx == 0,
-                                        onClick = { onSuggestionTap(candidate) },
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                if (expandPrimarySuggestion) {
+                                    shown.forEachIndexed { idx, candidate ->
+                                        SuggestionPillChip(
+                                            word = candidate.word,
+                                            isPrimary = idx == 0,
+                                            primaryBg = primaryBg,
+                                            primaryFg = primaryFg,
+                                            onClick = { onSuggestionTap(candidate) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                } else {
+                                    // Fixed 3-slot grid so a single suggestion never expands across the whole bar
+                                    for (slot in 0 until 3) {
+                                        val candidate = shown.getOrNull(slot)
+                                        if (candidate != null) {
+                                            SuggestionPillChip(
+                                                word = candidate.word,
+                                                isPrimary = slot == 0,
+                                                primaryBg = primaryBg,
+                                                primaryFg = primaryFg,
+                                                onClick = { onSuggestionTap(candidate) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -203,7 +257,7 @@ fun KlaviaTopBar(
             }
         }
 
-        // Right: Clipboard + Emoji (always visible on the right of suggestions, matching spec!)
+        // Right: Clipboard + Emoji (always visible on the right of suggestions)
         TopBarCircleButton(
             icon = if (activePanel == ActivePanel.CLIPBOARD) Icons.Rounded.ContentPaste else Icons.Outlined.ContentPaste,
             contentDescription = "Буфер обмена",
@@ -256,13 +310,15 @@ private fun IncognitoHeroBadge(
 }
 
 /**
- * Master Menu hidden behind the left grid button: Incognito (hat+glasses) and Settings.
+ * Master Menu hidden behind the left grid button: Incognito (hat+glasses), One-Handed Mode, Settings.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MasterMenuStrip(
     isIncognito: Boolean,
+    oneHandedActive: Boolean,
     onToggleIncognito: () -> Unit,
+    onToggleOneHanded: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -279,7 +335,7 @@ private fun MasterMenuStrip(
                 .clip(RoundedCornerShape(if (isIncognito) 12.dp else 20.dp))
                 .background(if (isIncognito) colors.tertiary else colors.secondaryContainer)
                 .clickable(onClick = onToggleIncognito)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -289,15 +345,25 @@ private fun MasterMenuStrip(
                 tint = if (isIncognito) colors.onTertiary else colors.onSecondaryContainer,
                 modifier = Modifier.size(19.dp),
             )
-            Text(
-                text = "Инкогнито",
-                fontFamily = KlaviaGoogleSans,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = if (isIncognito) colors.onTertiary else colors.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 6.dp),
+        }
+
+        // One-Handed Mode toggle pill
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(38.dp)
+                .clip(RoundedCornerShape(if (oneHandedActive) 12.dp else 20.dp))
+                .background(if (oneHandedActive) colors.primary else colors.secondaryContainer)
+                .clickable(onClick = onToggleOneHanded)
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (oneHandedActive) Icons.Rounded.Smartphone else Icons.Outlined.Smartphone,
+                contentDescription = "Режим одной рукой",
+                tint = if (oneHandedActive) colors.onPrimary else colors.onSecondaryContainer,
+                modifier = Modifier.size(19.dp),
             )
         }
 
@@ -309,7 +375,7 @@ private fun MasterMenuStrip(
                 .clip(RoundedCornerShape(20.dp))
                 .background(colors.secondaryContainer)
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -318,16 +384,6 @@ private fun MasterMenuStrip(
                 contentDescription = "Настройки",
                 tint = colors.onSecondaryContainer,
                 modifier = Modifier.size(19.dp),
-            )
-            Text(
-                text = "Настройки",
-                fontFamily = KlaviaGoogleSans,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = colors.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 6.dp),
             )
         }
     }
@@ -338,6 +394,8 @@ private fun MasterMenuStrip(
 private fun SuggestionPillChip(
     word: String,
     isPrimary: Boolean,
+    primaryBg: Color,
+    primaryFg: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -356,7 +414,7 @@ private fun SuggestionPillChip(
         modifier = modifier
             .height(36.dp)
             .clip(RoundedCornerShape(radius))
-            .background(if (isPrimary) colors.tertiaryContainer else colors.surfaceContainerHigh)
+            .background(if (isPrimary) primaryBg else colors.surfaceContainerHigh)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
@@ -366,7 +424,7 @@ private fun SuggestionPillChip(
             fontFamily = KlaviaGoogleSans,
             fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.SemiBold,
             fontSize = 14.sp,
-            color = if (isPrimary) colors.onTertiaryContainer else colors.onSurface,
+            color = if (isPrimary) primaryFg else colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

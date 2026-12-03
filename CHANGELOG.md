@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to **Klavia** are documented in this file.
+
+## [2.0.0-alpha01] - 2026-12-03
+
+### Added
+- **One-handed & split keyboard layouts:** Left/Right one-handed mode with side-dock Flip & Expand controls and a 1-tap toggle in the Master Menu, plus automatic (`>= 600dp`) and manual split keyboard mode with dual spacebars.
+- **Custom Theme Editor, AMOLED Black & key corner shapes:** Custom accent color picker (swatches + Hue slider generating a full Material 3 Expressive tonal scheme), pure `#000000` AMOLED dark mode, and selectable key corner geometry (*Capsules 28dp* / *Rounded 16dp* / *Compact 10dp*).
+- **Configurable primary suggestion strip:** Independent settings to enable/disable primary suggestion expansion (defaults to 3 balanced slots), enable/disable primary highlight color, and pick a custom highlight color with automatic WCAG contrast text and live preview.
+- **4 new built-in layouts + offline dictionary import:** Ukrainian (`ЙЦУКЕН`), German (`QWERTZ`), French (`AZERTY`), and Spanish (`QWERTY`), plus 100% offline local dictionary import via Android SAF supporting `.kdict`, AOSP/HeliBoard `.combined`, and plain `.txt` wordlists.
+- **GitHub & F-Droid release readiness:** Optional production release signing (`keystore.properties` / `KLAVIA_KEYSTORE_*`), GitHub Actions CI with automated zero-`INTERNET`-permission verification, Fastlane metadata (`en-US`, `ru-RU`), and `CONTRIBUTING.md`.
+
+### Fixed
+- **Cursor jump bug when editing mid-message:** Overrode `InputMethodService.onUpdateSelection` and added a stale-composing verification guard so tapping earlier in a message inserts text strictly at the cursor position instead of jumping back to the end.
+- **T9 prediction refinements:** Seeded candidates from the preceding word's bigram transitions, tightened confidence-margin filtering for borderline high-edit-cost typos, and added standalone English `i` → `I` auto-capitalization.
+
+## [1.0.0-alpha07] - 2026-12-02
+
+### Fixed
+- Restored subtle top-dome secondary symbol hints on capsule keys, including explicit `ё`/`Ё` on Russian `е`.
+
+## [1.0.0-alpha06] - 2026-12-02
+
+### Fixed
+- Fixed Emoji and Clipboard panel taps being blocked by parent touch interception by gating `KeyboardGridWithGestures` directly.
+
+## [1.0.0-alpha05] - 2026-12-02
+
+### Added
+- AOSP LatinIME-inspired 2D finger touch-coordinate `(x, y)` spatial proximity scoring.
+- Expanded offline dictionaries to 74,967 Russian + 59,979 English words and 40,000+ CSR-indexed bigrams per language.
+- Missed-space word splitting (`приветкак` → `привет как`, `howare` → `how are`).
+
+## [1.0.0-alpha04] - 2026-12-02
+
+### Added
+- Modern Russian (+370) and English (+139) chat slang/abbreviation protection, aspect-aware physical key distances, expressive/laughter guards, and session-only autocorrect reject memory.
+
+### Changed
+- Removed standalone Calculator panel from the Master Menu while keeping inline math evaluation in the suggestion bar.
+
+## [1.0.0-alpha03] - 2026-12-02
+
+### Added
+- Inline math evaluation in the suggestion bar (`50*50`, `200-15%`, `(12+8)*3`).
+- All 1,721 Unicode 18.0 emojis rendered in Android 17 Noto 3D style via a memory-mapped WebP asset pack (`noto3d.kemo`) on API 26+.
+- Fixed-height GPU-only overlay panel transitions.
+
+## [1.0.0-alpha02] - 2026-12-02
+
+### Added
+- Bundled Google Sans Bold typography, refined Material 3 Expressive capsule metrics, 2-tab Emoji panel (*Recents* + *All*), and automatic Incognito mode on login/password fields.
+
+## [1.0.0-alpha01] - 2026-12-01
+
+### Added
+- Initial offline Material 3 Expressive Android IME with RU/EN layouts, SHARK² glide typing, Clipboard history, Direct Boot storage, and Inline Autofill.

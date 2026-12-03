@@ -87,6 +87,10 @@ class KlaviaInputController(
     private val sessionIgnoredWords = HashSet<String>()
     // Parallel normalized touch points (x, y) for each character in composingWord (AOSP spatial model)
     private val composingTouches = ArrayList<TypedTouchPoint?>(24)
+    // Committed trailing word currently shown in suggestions when user edits end of an existing word
+    private var attachedStemWord: String = ""
+    // Dynamic split-layout state pushed from IME screen width + settings
+    private var splitLayoutActive: Boolean = false
 
     private data class AutoCorrectionRecord(
         val original: String,
@@ -98,6 +102,114 @@ class KlaviaInputController(
         val word: String,
         val addedLeadingSpace: Boolean,
     )
+
+    fun setSplitLayoutActive(active: Boolean) {
+        if (splitLayoutActive == active) return
+        splitLayoutActive = active
+        _uiState.update { state ->
+            state.copy(
+                layout = rebuildLayout(state.language, state.layer, state.shiftState, state.imeAction, state.fieldContext),
+            )
+        }
+    }
+
+    /**
+     * Called from InputMethodService.onUpdateSelection whenever cursor or selection moves in the editor.
+     * Prevents the classic Android IME bug where tapping earlier in a message keeps an old composing span
+     * active at the end of the text and teleports new keystrokes back to the end.
+     */
+    fun onUpdateSelection(
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        val state = _uiState.value
+        val ic = bridge
+        val hasRangeSelection = newSelStart != newSelEnd
+
+        if (state.composingWord.isNotEmpty()) {
+            val movedOutsideComposing =
+                hasRangeSelection ||
+                    candidatesStart < 0 ||
+                    candidatesEnd < 0 ||
+                    newSelStart != candidatesEnd
+            if (movedOutsideComposing) {
+                ic?.finishComposingText()
+                composingTouches.clear()
+                attachedStemWord = ""
+                lastAutoCorrection = null
+                lastGlidedWord = null
+                val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+                    ShiftState.CAPS_LOCK
+                } else {
+                    computeAutoCapShift(state.layer)
+                }
+                _uiState.update {
+                    it.copy(
+                        composingWord = "",
+                        shiftState = nextShift,
+                        suggestions = emptyList(),
+                        shouldAutoCorrect = false,
+                        layout = if (nextShift != it.shiftState) {
+                            rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                        } else {
+                            it.layout
+                        },
+                    )
+                }
+                refreshInlineMath()
+            }
+        } else {
+            var clearSuggestions = hasRangeSelection
+
+            // Keep lastAutoCorrection only if cursor is still immediately after the auto-corrected text
+            lastAutoCorrection?.let { rec ->
+                val expected = rec.corrected + rec.trailingSeparator
+                if (hasRangeSelection || ic == null || ic.getTextBeforeCursor(expected.length) != expected) {
+                    lastAutoCorrection = null
+                }
+            }
+
+            // Keep lastGlidedWord only if cursor is still immediately after the glided word
+            lastGlidedWord?.let { rec ->
+                val expected = (if (rec.addedLeadingSpace) " " else "") + rec.word
+                if (hasRangeSelection || ic == null || ic.getTextBeforeCursor(expected.length) != expected) {
+                    lastGlidedWord = null
+                }
+            }
+
+            // Keep attachedStemWord only if cursor is still at the end of that exact word
+            if (attachedStemWord.isNotEmpty()) {
+                val liveStem = if (!hasRangeSelection && ic != null) extractTrailingWordAtCursor(ic) else null
+                if (liveStem != attachedStemWord) {
+                    attachedStemWord = ""
+                    clearSuggestions = true
+                }
+            }
+
+            val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+                ShiftState.CAPS_LOCK
+            } else {
+                computeAutoCapShift(state.layer)
+            }
+            if (nextShift != state.shiftState || clearSuggestions) {
+                _uiState.update {
+                    it.copy(
+                        shiftState = nextShift,
+                        suggestions = if (clearSuggestions) emptyList() else it.suggestions,
+                        shouldAutoCorrect = if (clearSuggestions) false else it.shouldAutoCorrect,
+                        layout = if (nextShift != it.shiftState) {
+                            rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                        } else {
+                            it.layout
+                        },
+                    )
+                }
+            }
+            refreshInlineMath()
+        }
+    }
 
     fun attachBridge(bridge: InputConnectionBridge?) {
         this.bridge = bridge
@@ -144,6 +256,7 @@ class KlaviaInputController(
         lastAutoCorrection = null
         lastGlidedWord = null
         composingTouches.clear()
+        attachedStemWord = ""
 
         val manualIncog = _uiState.value.manualIncognito
         val resolved = InputPolicyResolver.resolve(
@@ -191,6 +304,7 @@ class KlaviaInputController(
         lastAutoCorrection = null
         lastGlidedWord = null
         composingTouches.clear()
+        attachedStemWord = ""
         sessionIgnoredWords.clear()
         currentInputType = 0
         currentImeOptions = 0
@@ -293,6 +407,7 @@ class KlaviaInputController(
             KeyAction.Globe -> handleGlobeTap()
             is KeyAction.SwitchLayer -> handleSwitchLayer(action.target)
             is KeyAction.ImeAction -> handleImeAction(action.actionType)
+            KeyAction.Spacer -> Unit
         }
     }
 
@@ -310,6 +425,18 @@ class KlaviaInputController(
                     sessionIgnoredWords.add(state.composingWord.lowercase())
                 }
                 ic.commitText(candidate.word + " ", 1)
+                lastAutoCorrection = null
+                lastGlidedWord = null
+                composingTouches.clear()
+                attachedStemWord = ""
+            }
+            attachedStemWord.isNotEmpty() -> {
+                val len = attachedStemWord.length
+                attachedStemWord = ""
+                ic.deleteSurroundingText(len, 0)
+                val after = ic.getTextAfterCursor(1)
+                val trailingSpace = if (after.isNotEmpty() && after[0].isWhitespace()) "" else " "
+                ic.commitText(candidate.word + trailingSpace, 1)
                 lastAutoCorrection = null
                 lastGlidedWord = null
             }
@@ -427,28 +554,89 @@ class KlaviaInputController(
         refreshInlineMath()
     }
 
+    private fun syncStaleComposing(ic: InputConnectionBridge): KeyboardUiState {
+        val state = _uiState.value
+        if (state.composingWord.isNotEmpty()) {
+            val actualBefore = ic.getTextBeforeCursor(state.composingWord.length)
+            if (actualBefore != state.composingWord) {
+                ic.finishComposingText()
+                composingTouches.clear()
+                attachedStemWord = ""
+                _uiState.update { it.copy(composingWord = "", suggestions = emptyList(), shouldAutoCorrect = false) }
+                return _uiState.value
+            }
+        }
+        return state
+    }
+
     private fun handleCharacterTap(text: String, touchPoint: TypedTouchPoint? = null) {
         val ic = bridge ?: return
-        val state = _uiState.value
+        val state = syncStaleComposing(ic)
         lastAutoCorrection = null
         lastGlidedWord = null
 
         val isWordChar = text.length == 1 && (text[0].isLetter() || (text[0] == '\'' && state.composingWord.isNotEmpty()))
         if (isWordChar && state.policy.allowSuggestions && state.layer == KeyboardLayer.LETTERS) {
-            val nextComposing = state.composingWord + text
-            composingTouches.add(touchPoint)
-            ic.setComposingText(nextComposing, 1)
-            val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
-            _uiState.update {
-                it.copy(
-                    composingWord = nextComposing,
-                    shiftState = nextShift,
-                    showMasterMenu = false,
-                    layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
-                )
+            val charAfterCursor = ic.getTextAfterCursor(1).firstOrNull()
+            val editingMidWord = charAfterCursor != null && charAfterCursor.isLetter()
+            val charBeforeCursor = if (state.composingWord.isEmpty()) ic.getTextBeforeCursor(1).lastOrNull() else null
+            val appendingToCommittedWord = state.composingWord.isEmpty() && charBeforeCursor != null && charBeforeCursor.isLetter()
+
+            if (editingMidWord) {
+                // Cursor is inside an existing word: commit cleanly at live cursor without breaking composing/T9
+                if (state.composingWord.isNotEmpty()) {
+                    ic.finishComposingText()
+                    composingTouches.clear()
+                }
+                attachedStemWord = ""
+                ic.commitText(text, 1)
+                val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
+                _uiState.update {
+                    it.copy(
+                        composingWord = "",
+                        shiftState = nextShift,
+                        suggestions = emptyList(),
+                        shouldAutoCorrect = false,
+                        showMasterMenu = false,
+                        layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+                    )
+                }
+            } else if (appendingToCommittedWord) {
+                // User tapped or backspaced to the end of an already-committed word: commit directly at cursor
+                // and compute suggestions for the FULL trailing word (no broken 1-letter composing fragment!)
+                ic.commitText(text, 1)
+                val fullWord = extractTrailingWordAtCursor(ic)
+                attachedStemWord = fullWord.orEmpty()
+                val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
+                _uiState.update {
+                    it.copy(
+                        composingWord = "",
+                        shiftState = nextShift,
+                        showMasterMenu = false,
+                        layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+                    )
+                }
+                if (fullWord != null) {
+                    refreshSuggestionsForCommittedStem(fullWord)
+                }
+            } else {
+                attachedStemWord = ""
+                val nextComposing = state.composingWord + text
+                composingTouches.add(touchPoint)
+                ic.setComposingText(nextComposing, 1)
+                val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
+                _uiState.update {
+                    it.copy(
+                        composingWord = nextComposing,
+                        shiftState = nextShift,
+                        showMasterMenu = false,
+                        layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
+                    )
+                }
+                refreshSuggestions(nextComposing)
             }
-            refreshSuggestions(nextComposing)
         } else {
+            attachedStemWord = ""
             val isPunct = text.length == 1 && text[0] in setOf('.', ',', '!', '?', ';', ':')
             if (state.composingWord.isNotEmpty()) {
                 if (isPunct && settings.autoCorrect && state.shouldAutoCorrect && state.suggestions.isNotEmpty()) {
@@ -483,7 +671,7 @@ class KlaviaInputController(
 
     private fun handleSpaceTap(nowMs: Long) {
         val ic = bridge ?: return
-        val state = _uiState.value
+        val state = syncStaleComposing(ic)
         lastGlidedWord = null
 
         if (state.composingWord.isNotEmpty()) {
@@ -531,6 +719,7 @@ class KlaviaInputController(
         }
 
         composingTouches.clear()
+        attachedStemWord = ""
         _uiState.update {
             it.copy(
                 composingWord = "",
@@ -555,7 +744,7 @@ class KlaviaInputController(
 
     private fun handleBackspaceTap() {
         val ic = bridge ?: return
-        val state = _uiState.value
+        val state = syncStaleComposing(ic)
 
         // 1. Revert last autocorrect in 1 tap and suppress re-correcting this word during the session
         val autoRec = lastAutoCorrection
@@ -622,11 +811,27 @@ class KlaviaInputController(
         } else {
             computeAutoCapShift(state.layer)
         }
+        val charAfter = ic.getTextAfterCursor(1).firstOrNull()
+        val trailingWord = if (charAfter == null || !charAfter.isLetter()) {
+            extractTrailingWordAtCursor(ic)
+        } else {
+            null
+        }
+        val showStemSuggestions = trailingWord != null &&
+            state.policy.allowSuggestions &&
+            settings.showSuggestions &&
+            state.layer == KeyboardLayer.LETTERS
+        attachedStemWord = if (showStemSuggestions) trailingWord else ""
         _uiState.update {
             it.copy(
                 shiftState = nextShift,
+                suggestions = if (showStemSuggestions) it.suggestions else emptyList(),
+                shouldAutoCorrect = false,
                 layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
             )
+        }
+        if (showStemSuggestions) {
+            refreshSuggestionsForCommittedStem(trailingWord)
         }
         refreshInlineMath()
     }
@@ -698,9 +903,38 @@ class KlaviaInputController(
     private fun commitComposingVerbatim() {
         val state = _uiState.value
         composingTouches.clear()
+        attachedStemWord = ""
         if (state.composingWord.isNotEmpty()) {
             bridge?.finishComposingText()
             _uiState.update { it.copy(composingWord = "", shouldAutoCorrect = false) }
+        }
+    }
+
+    private fun extractTrailingWordAtCursor(ic: InputConnectionBridge): String? {
+        val raw = ic.getTextBeforeCursor(40)
+        if (raw.isEmpty() || !raw.last().isLetter()) return null
+        val lastBreak = raw.indexOfLast { !it.isLetter() && it != '\'' }
+        val word = if (lastBreak >= 0) raw.substring(lastBreak + 1) else raw
+        return word.takeIf { it.isNotEmpty() }
+    }
+
+    private fun refreshSuggestionsForCommittedStem(stem: String) {
+        val state = _uiState.value
+        if (!state.policy.allowSuggestions || !settings.showSuggestions) return
+        val prevWord = bridge?.let { extractPreviousWord(it, excludeComposingLen = stem.length) }
+        val result = suggestionEngine.suggest(
+            composing = stem,
+            previousWord = prevWord,
+            language = state.language,
+            allowUserHistory = false,
+            hideOffensive = settings.hideOffensiveWords,
+            maxResults = 3,
+        )
+        _uiState.update {
+            it.copy(
+                suggestions = result.candidates.map { c -> c.copy(isAutoCorrectTarget = false) },
+                shouldAutoCorrect = false,
+            )
         }
     }
 
@@ -800,6 +1034,7 @@ class KlaviaInputController(
         showNumberRow = settings.showNumberRow,
         imeAction = imeAction,
         fieldContext = fieldContext,
+        splitMode = splitLayoutActive,
     )
 
     companion object {

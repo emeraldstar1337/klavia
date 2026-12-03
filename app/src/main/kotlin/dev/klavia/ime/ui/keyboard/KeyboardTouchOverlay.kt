@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import dev.klavia.core.model.KeyAction
+import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeySpec
 import dev.klavia.core.model.KeyVisualRole
 import dev.klavia.core.model.KeyboardLayer
@@ -82,7 +83,9 @@ internal class KeyHitBoxRegistry {
         val nextKeys = HashMap<String, KeySpec>(64)
         for (row in layout.rows) {
             for (key in row) {
-                nextKeys[key.id] = key
+                if (key.role != KeyVisualRole.SPACER) {
+                    nextKeys[key.id] = key
+                }
             }
         }
         keysById = nextKeys
@@ -155,6 +158,7 @@ fun KeyboardGridWithGestures(
     shiftState: ShiftState,
     rowHeightDp: Int,
     showKeyBorders: Boolean,
+    keyCornerStyle: KeyCornerStyle = KeyCornerStyle.CAPSULE,
     glideEnabled: Boolean,
     showGlideTrail: Boolean,
     spacebarCursorEnabled: Boolean,
@@ -524,26 +528,31 @@ fun KeyboardGridWithGestures(
                     horizontalArrangement = Arrangement.spacedBy(keyGap),
                 ) {
                     for (key in row) {
-                        val isPressed = pressedKeyIds.values.any { it == key.id }
-                        KeyboardKeyCell(
-                            key = key,
-                            isPressed = isPressed,
-                            shiftState = shiftState,
-                            showBorders = showKeyBorders,
-                            rowHeightDp = rowHeightDp,
-                            modifier = Modifier
-                                .weight(key.weight)
-                                .onGloballyPositioned { coords ->
-                                    val posInGrid = coords.positionInRoot() - gridOriginInRoot
-                                    val rect = Rect(
-                                        left = posInGrid.x,
-                                        top = posInGrid.y,
-                                        right = posInGrid.x + coords.size.width,
-                                        bottom = posInGrid.y + coords.size.height,
-                                    )
-                                    hitBoxRegistry.updateBounds(key.id, rect)
-                                },
-                        )
+                        if (key.role == KeyVisualRole.SPACER) {
+                            Box(modifier = Modifier.weight(key.weight))
+                        } else {
+                            val isPressed = pressedKeyIds.values.any { it == key.id }
+                            KeyboardKeyCell(
+                                key = key,
+                                isPressed = isPressed,
+                                shiftState = shiftState,
+                                showBorders = showKeyBorders,
+                                rowHeightDp = rowHeightDp,
+                                keyCornerStyle = keyCornerStyle,
+                                modifier = Modifier
+                                    .weight(key.weight)
+                                    .onGloballyPositioned { coords ->
+                                        val posInGrid = coords.positionInRoot() - gridOriginInRoot
+                                        val rect = Rect(
+                                            left = posInGrid.x,
+                                            top = posInGrid.y,
+                                            right = posInGrid.x + coords.size.width,
+                                            bottom = posInGrid.y + coords.size.height,
+                                        )
+                                        hitBoxRegistry.updateBounds(key.id, rect)
+                                    },
+                            )
+                        }
                     }
                 }
             }

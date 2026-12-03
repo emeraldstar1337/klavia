@@ -14,3 +14,7 @@ captures/
 *.ap_
 *.jks
 *.keystore
+*.p12
+*.pem
+keystore.properties
+*.log

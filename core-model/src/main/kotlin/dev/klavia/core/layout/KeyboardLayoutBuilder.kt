@@ -56,6 +56,60 @@ object KeyboardLayoutBuilder {
     private val enRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
     private val enRow3 = listOf("z", "x", "c", "v", "b", "n", "m")
 
+    private val ukRow1 = listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х")
+    private val ukRow2 = listOf("ф", "і", "в", "а", "п", "р", "о", "л", "д", "ж", "є")
+    private val ukRow3 = listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю")
+    private val ukAlternates: Map<String, List<String>> = ruAlternates + mapOf(
+        "е" to listOf("є", "5"),
+        "г" to listOf("ґ", "7"),
+        "і" to listOf("ї", "#"),
+        "є" to listOf("\""),
+        "ь" to listOf("'", "ъ"),
+        "и" to listOf("і", "!"),
+    )
+
+    private val deRow1 = listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p")
+    private val deRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
+    private val deRow3 = listOf("y", "x", "c", "v", "b", "n", "m")
+    private val deAlternates: Map<String, List<String>> = mapOf(
+        "q" to listOf("1"), "w" to listOf("2"), "e" to listOf("3", "é", "€"), "r" to listOf("4"),
+        "t" to listOf("5"), "z" to listOf("6"), "u" to listOf("ü", "7", "ú"), "i" to listOf("8"),
+        "o" to listOf("ö", "9", "ó"), "p" to listOf("0"),
+        "a" to listOf("ä", "@", "á"), "s" to listOf("ß", "#"), "d" to listOf("€", "$"),
+        "f" to listOf("_"), "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"),
+        "k" to listOf("("), "l" to listOf(")"),
+        "y" to listOf("*"), "x" to listOf("\""), "c" to listOf("'"), "v" to listOf(":"),
+        "b" to listOf(";"), "n" to listOf("!"), "m" to listOf("?"),
+    )
+
+    private val frRow1 = listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p")
+    private val frRow2 = listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m")
+    private val frRow3 = listOf("w", "x", "c", "v", "b", "n")
+    private val frAlternates: Map<String, List<String>> = mapOf(
+        "a" to listOf("à", "1", "â", "æ"), "z" to listOf("2"), "e" to listOf("é", "è", "ê", "ë", "3", "€"),
+        "r" to listOf("4"), "t" to listOf("5"), "y" to listOf("6", "ÿ"), "u" to listOf("ù", "û", "ü", "7"),
+        "i" to listOf("î", "ï", "8"), "o" to listOf("ô", "œ", "9"), "p" to listOf("0"),
+        "q" to listOf("@"), "s" to listOf("#"), "d" to listOf("€", "$"), "f" to listOf("_"),
+        "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"), "k" to listOf("("),
+        "l" to listOf(")"), "m" to listOf("/"),
+        "w" to listOf("*"), "x" to listOf("\""), "c" to listOf("ç", "'"), "v" to listOf(":"),
+        "b" to listOf(";"), "n" to listOf("!", "?"),
+    )
+
+    private val esRow1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+    private val esRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ")
+    private val esRow3 = listOf("z", "x", "c", "v", "b", "n", "m")
+    private val esAlternates: Map<String, List<String>> = mapOf(
+        "q" to listOf("1"), "w" to listOf("2"), "e" to listOf("é", "3", "€"), "r" to listOf("4"),
+        "t" to listOf("5"), "y" to listOf("6"), "u" to listOf("ú", "ü", "7"), "i" to listOf("í", "8"),
+        "o" to listOf("ó", "9"), "p" to listOf("0"),
+        "a" to listOf("á", "@"), "s" to listOf("#"), "d" to listOf("$", "€"), "f" to listOf("_"),
+        "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"), "k" to listOf("("),
+        "l" to listOf(")"), "ñ" to listOf("/"),
+        "z" to listOf("*"), "x" to listOf("\""), "c" to listOf("'", "ç"), "v" to listOf(":"),
+        "b" to listOf(";"), "n" to listOf("!", "¡"), "m" to listOf("?", "¿"),
+    )
+
     private val enAlternates: Map<String, List<String>> = mapOf(
         "q" to listOf("1"),
         "w" to listOf("2"),
@@ -92,10 +146,11 @@ object KeyboardLayoutBuilder {
         showNumberRow: Boolean,
         imeAction: ImeActionType,
         fieldContext: FieldContext,
+        splitMode: Boolean = false,
     ): KeyboardLayout = when (layer) {
-        KeyboardLayer.LETTERS -> buildLetters(language, shiftState, showNumberRow, imeAction, fieldContext)
-        KeyboardLayer.SYMBOLS_PRIMARY -> buildSymbolsPrimary(language, imeAction, fieldContext)
-        KeyboardLayer.SYMBOLS_SECONDARY -> buildSymbolsSecondary(language, imeAction, fieldContext)
+        KeyboardLayer.LETTERS -> buildLetters(language, shiftState, showNumberRow, imeAction, fieldContext, splitMode)
+        KeyboardLayer.SYMBOLS_PRIMARY -> buildSymbolsPrimary(language, imeAction, fieldContext, splitMode)
+        KeyboardLayer.SYMBOLS_SECONDARY -> buildSymbolsSecondary(language, imeAction, fieldContext, splitMode)
         KeyboardLayer.NUMPAD -> buildNumpad(language, imeAction)
         KeyboardLayer.PHONE -> buildPhone(language, imeAction)
     }
@@ -106,12 +161,13 @@ object KeyboardLayoutBuilder {
         showNumberRow: Boolean,
         imeAction: ImeActionType,
         fieldContext: FieldContext,
+        splitMode: Boolean,
     ): KeyboardLayout {
         val uppercase = shiftState != ShiftState.OFF
         val rows = mutableListOf<List<KeySpec>>()
 
         if (showNumberRow) {
-            rows += numberRowChars.map { digit ->
+            val numRow = numberRowChars.map { digit ->
                 KeySpec(
                     id = "num_$digit",
                     label = digit,
@@ -119,23 +175,28 @@ object KeyboardLayoutBuilder {
                     role = KeyVisualRole.LETTER,
                 )
             }
+            rows += if (splitMode) insertSplitSpacer(numRow, "num", splitAt = 5) else numRow
         }
 
         val (r1, r2, r3, altMap) = when (language) {
             KeyboardLanguage.RU -> LayoutTuple(ruRow1, ruRow2, ruRow3, ruAlternates)
             KeyboardLanguage.EN -> LayoutTuple(enRow1, enRow2, enRow3, enAlternates)
+            KeyboardLanguage.UK -> LayoutTuple(ukRow1, ukRow2, ukRow3, ukAlternates)
+            KeyboardLanguage.DE -> LayoutTuple(deRow1, deRow2, deRow3, deAlternates)
+            KeyboardLanguage.FR -> LayoutTuple(frRow1, frRow2, frRow3, frAlternates)
+            KeyboardLanguage.ES -> LayoutTuple(esRow1, esRow2, esRow3, esAlternates)
         }
 
-        rows += r1.mapIndexed { idx, ch ->
+        val row1Built = r1.mapIndexed { idx, ch ->
             val shown = if (uppercase) ch.uppercase() else ch
             val digitHint = if (!showNumberRow && idx < 10) numberRowChars[idx] else null
             val rawAlts = altMap[ch].orEmpty()
             val alts = rawAlts.map { if (uppercase && it.length == 1 && it[0].isLetter()) it.uppercase() else it }
-            // On Russian 'е', surface 'ё'/'Ё' as the visible key hint even when number row is hidden
-            val visibleHint = if (language == KeyboardLanguage.RU && ch == "е") {
-                alts.firstOrNull { it[0].isLetter() }
-            } else {
-                digitHint ?: alts.firstOrNull { !it[0].isDigit() }
+            // Surface distinctive language letters (ё on RU е, ґ/є on UK, ä/ö/ü/é/à/ç/ñ on DE/FR/ES) clearly
+            val visibleHint = when {
+                language == KeyboardLanguage.RU && ch == "е" -> alts.firstOrNull { it[0].isLetter() }
+                language == KeyboardLanguage.UK && (ch == "е" || ch == "г") -> alts.firstOrNull { it[0].isLetter() }
+                else -> digitHint ?: alts.firstOrNull { !it[0].isDigit() }
             }
             KeySpec(
                 id = "letter_${language.code}_$ch",
@@ -146,10 +207,12 @@ object KeyboardLayoutBuilder {
                 role = KeyVisualRole.LETTER,
             )
         }
+        rows += if (splitMode) insertSplitSpacer(row1Built, "r1") else row1Built
 
-        rows += r2.map { ch ->
+        val row2Built = r2.map { ch ->
             val shown = if (uppercase) ch.uppercase() else ch
-            val alts = altMap[ch].orEmpty()
+            val rawAlts = altMap[ch].orEmpty()
+            val alts = rawAlts.map { if (uppercase && it.length == 1 && it[0].isLetter()) it.uppercase() else it }
             KeySpec(
                 id = "letter_${language.code}_$ch",
                 label = shown,
@@ -159,9 +222,10 @@ object KeyboardLayoutBuilder {
                 role = KeyVisualRole.LETTER,
             )
         }
+        rows += if (splitMode) insertSplitSpacer(row2Built, "r2") else row2Built
 
         val row3Keys = mutableListOf<KeySpec>()
-        val sideModWeight = if (language == KeyboardLanguage.RU) 1.35f else 1.5f
+        val sideModWeight = if (language == KeyboardLanguage.RU || language == KeyboardLanguage.UK) 1.35f else 1.5f
         row3Keys += KeySpec(
             id = "shift",
             label = "SHIFT",
@@ -189,7 +253,7 @@ object KeyboardLayoutBuilder {
             weight = sideModWeight,
             role = KeyVisualRole.MODIFIER,
         )
-        rows += row3Keys
+        rows += if (splitMode) insertSplitSpacer(row3Keys, "r3") else row3Keys
 
         rows += buildBottomRow(
             language = language,
@@ -197,6 +261,7 @@ object KeyboardLayoutBuilder {
             switchLabel = "?123",
             imeAction = imeAction,
             fieldContext = fieldContext,
+            splitMode = splitMode,
         )
 
         return KeyboardLayout(rows = rows, layer = KeyboardLayer.LETTERS, language = language)
@@ -206,41 +271,47 @@ object KeyboardLayoutBuilder {
         language: KeyboardLanguage,
         imeAction: ImeActionType,
         fieldContext: FieldContext,
+        splitMode: Boolean,
     ): KeyboardLayout {
         val row1 = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         val row2 = listOf("@", "#", "₽", "_", "&", "-", "+", "(", ")", "/")
         val row3 = listOf("*", "\"", "'", ":", ";", "!", "?")
 
+        val r1 = row1.map { symKey(it) }
+        val r2 = row2.map { symKey(it, if (it == "₽") listOf("$", "€", "£", "₴") else emptyList()) }
+        val r3 = buildList {
+            add(
+                KeySpec(
+                    id = "sym_more",
+                    label = "=\\<",
+                    action = KeyAction.SwitchLayer(KeyboardLayer.SYMBOLS_SECONDARY),
+                    weight = 1.5f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+            )
+            row3.forEach { add(symKey(it)) }
+            add(
+                KeySpec(
+                    id = "backspace",
+                    label = "BACKSPACE",
+                    action = KeyAction.Backspace,
+                    weight = 1.5f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+            )
+        }
+
         val rows = listOf(
-            row1.map { symKey(it) },
-            row2.map { symKey(it, if (it == "₽") listOf("$", "€", "£") else emptyList()) },
-            buildList {
-                add(
-                    KeySpec(
-                        id = "sym_more",
-                        label = "=\\<",
-                        action = KeyAction.SwitchLayer(KeyboardLayer.SYMBOLS_SECONDARY),
-                        weight = 1.5f,
-                        role = KeyVisualRole.MODIFIER,
-                    ),
-                )
-                row3.forEach { add(symKey(it)) }
-                add(
-                    KeySpec(
-                        id = "backspace",
-                        label = "BACKSPACE",
-                        action = KeyAction.Backspace,
-                        weight = 1.5f,
-                        role = KeyVisualRole.MODIFIER,
-                    ),
-                )
-            },
+            if (splitMode) insertSplitSpacer(r1, "s1") else r1,
+            if (splitMode) insertSplitSpacer(r2, "s2") else r2,
+            if (splitMode) insertSplitSpacer(r3, "s3") else r3,
             buildBottomRow(
                 language = language,
                 switchTarget = KeyboardLayer.LETTERS,
-                switchLabel = if (language == KeyboardLanguage.RU) "АБВ" else "ABC",
+                switchLabel = if (language == KeyboardLanguage.RU || language == KeyboardLanguage.UK) "АБВ" else "ABC",
                 imeAction = imeAction,
                 fieldContext = fieldContext,
+                splitMode = splitMode,
             ),
         )
         return KeyboardLayout(rows = rows, layer = KeyboardLayer.SYMBOLS_PRIMARY, language = language)
@@ -250,41 +321,47 @@ object KeyboardLayoutBuilder {
         language: KeyboardLanguage,
         imeAction: ImeActionType,
         fieldContext: FieldContext,
+        splitMode: Boolean,
     ): KeyboardLayout {
         val row1 = listOf("~", "`", "|", "•", "√", "π", "÷", "×", "§", "Δ")
         val row2 = listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}", "\\")
         val row3 = listOf("%", "©", "®", "™", "✓", "[", "]")
 
+        val r1 = row1.map { symKey(it) }
+        val r2 = row2.map { symKey(it) }
+        val r3 = buildList {
+            add(
+                KeySpec(
+                    id = "sym_back",
+                    label = "?123",
+                    action = KeyAction.SwitchLayer(KeyboardLayer.SYMBOLS_PRIMARY),
+                    weight = 1.5f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+            )
+            row3.forEach { add(symKey(it)) }
+            add(
+                KeySpec(
+                    id = "backspace",
+                    label = "BACKSPACE",
+                    action = KeyAction.Backspace,
+                    weight = 1.5f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+            )
+        }
+
         val rows = listOf(
-            row1.map { symKey(it) },
-            row2.map { symKey(it) },
-            buildList {
-                add(
-                    KeySpec(
-                        id = "sym_back",
-                        label = "?123",
-                        action = KeyAction.SwitchLayer(KeyboardLayer.SYMBOLS_PRIMARY),
-                        weight = 1.5f,
-                        role = KeyVisualRole.MODIFIER,
-                    ),
-                )
-                row3.forEach { add(symKey(it)) }
-                add(
-                    KeySpec(
-                        id = "backspace",
-                        label = "BACKSPACE",
-                        action = KeyAction.Backspace,
-                        weight = 1.5f,
-                        role = KeyVisualRole.MODIFIER,
-                    ),
-                )
-            },
+            if (splitMode) insertSplitSpacer(r1, "s2_1") else r1,
+            if (splitMode) insertSplitSpacer(r2, "s2_2") else r2,
+            if (splitMode) insertSplitSpacer(r3, "s2_3") else r3,
             buildBottomRow(
                 language = language,
                 switchTarget = KeyboardLayer.LETTERS,
-                switchLabel = if (language == KeyboardLanguage.RU) "АБВ" else "ABC",
+                switchLabel = if (language == KeyboardLanguage.RU || language == KeyboardLanguage.UK) "АБВ" else "ABC",
                 imeAction = imeAction,
                 fieldContext = fieldContext,
+                splitMode = splitMode,
             ),
         )
         return KeyboardLayout(rows = rows, layer = KeyboardLayer.SYMBOLS_SECONDARY, language = language)
@@ -373,6 +450,7 @@ object KeyboardLayoutBuilder {
         switchLabel: String,
         imeAction: ImeActionType,
         fieldContext: FieldContext,
+        splitMode: Boolean,
     ): List<KeySpec> {
         val leftPunct = when (fieldContext) {
             FieldContext.EMAIL -> KeySpec(
@@ -405,6 +483,62 @@ object KeyboardLayoutBuilder {
             FieldContext.EMAIL -> listOf(".com", ".ru", ".org", ".net", "@")
             FieldContext.URI -> listOf(".com", ".ru", ".org", "https://", "/")
             FieldContext.NORMAL -> listOf("?", "!", "…", ",", ":", ";", "\"", "(", ")")
+        }
+
+        if (splitMode) {
+            return listOf(
+                KeySpec(
+                    id = "layer_switch",
+                    label = switchLabel,
+                    action = KeyAction.SwitchLayer(switchTarget),
+                    weight = 1.35f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+                leftPunct,
+                KeySpec(
+                    id = "globe",
+                    label = "GLOBE",
+                    action = KeyAction.Globe,
+                    weight = 1.0f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+                KeySpec(
+                    id = "space_left",
+                    label = language.displayName,
+                    action = KeyAction.Space,
+                    weight = 2.15f,
+                    role = KeyVisualRole.SPACE,
+                ),
+                KeySpec(
+                    id = "split_bottom",
+                    label = "",
+                    action = KeyAction.Spacer,
+                    weight = 1.6f,
+                    role = KeyVisualRole.SPACER,
+                ),
+                KeySpec(
+                    id = "space_right",
+                    label = language.displayName,
+                    action = KeyAction.Space,
+                    weight = 2.15f,
+                    role = KeyVisualRole.SPACE,
+                ),
+                KeySpec(
+                    id = "dot",
+                    label = ".",
+                    alternates = dotAlternates,
+                    action = KeyAction.Character("."),
+                    weight = 0.95f,
+                    role = KeyVisualRole.MODIFIER,
+                ),
+                KeySpec(
+                    id = "enter",
+                    label = "ACTION",
+                    action = KeyAction.ImeAction(imeAction),
+                    weight = 1.55f,
+                    role = KeyVisualRole.PRIMARY_ACTION,
+                ),
+            )
         }
 
         return listOf(
@@ -446,6 +580,23 @@ object KeyboardLayoutBuilder {
                 role = KeyVisualRole.PRIMARY_ACTION,
             ),
         )
+    }
+
+    private fun insertSplitSpacer(row: List<KeySpec>, tag: String, splitAt: Int = row.size / 2): List<KeySpec> {
+        val idx = splitAt.coerceIn(1, row.lastIndex)
+        return buildList(row.size + 1) {
+            addAll(row.subList(0, idx))
+            add(
+                KeySpec(
+                    id = "split_$tag",
+                    label = "",
+                    action = KeyAction.Spacer,
+                    weight = 1.6f,
+                    role = KeyVisualRole.SPACER,
+                ),
+            )
+            addAll(row.subList(idx, row.size))
+        }
     }
 
     private fun symKey(ch: String, alternates: List<String> = emptyList()) = KeySpec(

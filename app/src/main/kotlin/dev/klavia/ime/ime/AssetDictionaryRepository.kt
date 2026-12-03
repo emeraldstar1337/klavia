@@ -11,11 +11,17 @@ import dev.klavia.engine.dict.DictionaryRepository
 import dev.klavia.engine.dict.KdictReader
 import dev.klavia.engine.dict.StaticDictionary
 import dev.klavia.engine.geometry.LayoutGeometry
+import dev.klavia.ime.data.ImportedDictionaryManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * Loads dictionaries offline from user-imported `.kdict` files first (if imported in Settings),
+ * falling back cleanly to APK-bundled assets (`assets/dicts/{lang}.kdict`).
+ * Automatically detects newly imported/deleted dictionaries on input start with zero restarts.
+ */
 class AssetDictionaryRepository(
     context: Context,
     private val scope: CoroutineScope,
@@ -23,28 +29,60 @@ class AssetDictionaryRepository(
 
     private val appContext = context.applicationContext
     private val dictionaries = ConcurrentHashMap<KeyboardLanguage, StaticDictionary>()
+    private val loadedMtimes = ConcurrentHashMap<KeyboardLanguage, Long>()
     private val geometries = ConcurrentHashMap<KeyboardLanguage, LayoutGeometry>()
 
-    fun startPreload(onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> }) {
+    @Volatile
+    private var readyCallback: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> }
+
+    fun startPreload(
+        languages: List<KeyboardLanguage> = listOf(KeyboardLanguage.RU, KeyboardLanguage.EN),
+        onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> },
+    ) {
+        readyCallback = onDictionaryReady
         scope.launch(Dispatchers.IO) {
-            preload(KeyboardLanguage.RU, onDictionaryReady)
-            preload(KeyboardLanguage.EN, onDictionaryReady)
+            for (lang in languages) {
+                loadIfNeeded(lang)
+            }
         }
     }
 
-    private fun preload(
-        language: KeyboardLanguage,
-        onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit,
-    ) {
-        if (dictionaries.containsKey(language)) return
-        runCatching {
-            val dict = appContext.assets.open("dicts/${language.code}.kdict").use { stream ->
-                KdictReader.read(stream)
+    /**
+     * Checks asynchronously whether any enabled language needs loading or was newly imported/removed.
+     */
+    fun syncEnabledLanguages(languages: List<KeyboardLanguage>) {
+        scope.launch(Dispatchers.IO) {
+            for (lang in languages) {
+                loadIfNeeded(lang)
             }
-            // Pre-warm SymSpell & short-prefix indexes off the Main thread
-            dict.warmUp()
-            dictionaries[language] = dict
-            onDictionaryReady(language, geometryFor(language))
+        }
+    }
+
+    private fun loadIfNeeded(language: KeyboardLanguage) {
+        val importedFile = ImportedDictionaryManager.fileFor(appContext, language)
+        val currentMtime = if (importedFile.exists() && importedFile.length() > 16) importedFile.lastModified() else -1L
+        val prevMtime = loadedMtimes[language]
+        if (prevMtime != null && prevMtime == currentMtime && dictionaries.containsKey(language)) {
+            return
+        }
+
+        val loaded: StaticDictionary? = if (currentMtime > 0L) {
+            runCatching {
+                importedFile.inputStream().use { KdictReader.read(it) }
+            }.getOrNull()
+        } else {
+            runCatching {
+                appContext.assets.open("dicts/${language.code}.kdict").use { KdictReader.read(it) }
+            }.getOrNull()
+        }
+
+        loadedMtimes[language] = currentMtime
+        if (loaded != null) {
+            loaded.warmUp()
+            dictionaries[language] = loaded
+            readyCallback(language, geometryFor(language))
+        } else {
+            dictionaries.remove(language)
         }
     }
 

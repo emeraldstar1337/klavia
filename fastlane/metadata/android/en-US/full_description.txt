@@ -1,0 +1,18 @@
+Klavia is an open-source, 100% offline Android keyboard built with Jetpack Compose and Material 3 Expressive.
+
+Privacy first:
+- Zero network permissions (no INTERNET permission in the manifest).
+- Automatic Incognito mode on password and login fields.
+- Direct Boot support for encrypted storage before first unlock.
+
+Typing & languages:
+- 6 built-in layouts: Russian, English, Ukrainian, German (QWERTZ), French (AZERTY), and Spanish.
+- Offline spatial T9 autocorrect with 2D finger touch proximity, bigram context, missed-space splitting, and slang protection.
+- SHARK² continuous glide typing and offline local dictionary import (.kdict, AOSP/HeliBoard .combined, .txt).
+- Inline math calculations directly in the suggestion bar (e.g. 50*50, 200-15%).
+
+Expressive design & ergonomics:
+- Custom accent theme editor, Dynamic Color, pure AMOLED black mode, and selectable key corner shapes.
+- Configurable suggestion bar (balanced 3-slot or expanded primary pill, custom highlight color).
+- One-handed left/right mode and split keyboard layout for tablets and foldables.
+- All 1,721 Unicode 18.0 emojis in Android 17 Noto 3D style on Android 8+.

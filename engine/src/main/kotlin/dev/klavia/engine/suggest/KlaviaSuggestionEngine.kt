@@ -56,6 +56,15 @@ class KlaviaSuggestionEngine(
         // 1. Folded exact matches (handles е <-> ё directly)
         for (id in dict.foldedIds(folded)) candidateIds.add(id)
 
+        // 1b. Context-seeded candidates from previousWord's outgoing bigrams matching current prefix
+        if (!previousWord.isNullOrBlank()) {
+            dict.forEachBigramAfter(previousWord) { nextId, _ ->
+                if (dict.foldedWords[nextId].startsWith(folded)) {
+                    candidateIds.add(nextId)
+                }
+            }
+        }
+
         // 2. Prefix completions (tap-to-complete suggestions; NEVER auto-corrected on Space!)
         for (id in dict.prefixMatches(folded, maxCandidates = 20)) candidateIds.add(id)
 
@@ -191,6 +200,28 @@ class KlaviaSuggestionEngine(
 
         val ranked = scored.values.sortedByDescending { it.score }
         val top = ranked.firstOrNull()
+        val runnerUp = ranked.firstOrNull { candidate ->
+            top != null &&
+                !candidate.word.equals(top.word, ignoreCase = true) &&
+                !candidate.word.equals(composing, ignoreCase = true) &&
+                !candidate.isPrefixCompletion
+        }
+
+        // Standalone English lowercase "i" -> "I" auto-capitalization
+        val isEnglishStandaloneI = language == KeyboardLanguage.EN &&
+            composing == "i" &&
+            top != null &&
+            top.word == "I"
+
+        // Margin guard: for borderline typos (editCost > 0.72), don't auto-hijack if runner-up is nearly tied
+        val hasClearConfidenceMargin = top != null && (
+            top.isExactOrYo ||
+                top.isSpaceSplit ||
+                top.editCost <= 0.72 ||
+                runnerUp == null ||
+                (top.score - runnerUp.score) >= 0.65 ||
+                top.frequency >= 165
+            )
 
         val firstCharBlocked = top != null &&
             !top.isSpaceSplit &&
@@ -210,37 +241,42 @@ class KlaviaSuggestionEngine(
                 firstDiffers && !isFirstSwap && firstDist > 1.25f
             }
 
-        val shouldAutoCorrect = top != null &&
-            composing.length >= 2 &&
-            !isExactKnown &&
-            !protectedToken &&
-            !firstCharBlocked &&
-            !top.isPrefixCompletion &&
-            !top.word.equals(composing, ignoreCase = true) &&
-            when {
-                top.isExactOrYo -> true
-                top.isSpaceSplit -> top.editCost <= 0.80
-                composing.length == 2 ->
-                    top.word.length == 2 && top.editCost <= 0.56 && top.frequency >= 180
-                composing.length == 3 ->
-                    abs(top.word.length - 3) <= 1 && top.editCost <= 0.72 && top.frequency >= 145
-                composing.length <= 5 ->
-                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 0.88 && top.frequency >= 115
-                else ->
-                    abs(top.word.length - composing.length) <= 1 && top.editCost <= 1.05 && top.frequency >= 80
-            }
+        val shouldAutoCorrect = isEnglishStandaloneI || (
+            top != null &&
+                composing.length >= 2 &&
+                !isExactKnown &&
+                !protectedToken &&
+                !firstCharBlocked &&
+                hasClearConfidenceMargin &&
+                !top.isPrefixCompletion &&
+                !top.word.equals(composing, ignoreCase = true) &&
+                when {
+                    top.isExactOrYo -> true
+                    top.isSpaceSplit -> top.editCost <= 0.80
+                    composing.length == 2 ->
+                        top.word.length == 2 && top.editCost <= 0.56 && top.frequency >= 180
+                    composing.length == 3 ->
+                        abs(top.word.length - 3) <= 1 && top.editCost <= 0.72 && top.frequency >= 145
+                    composing.length <= 5 ->
+                        abs(top.word.length - composing.length) <= 1 && top.editCost <= 0.88 && top.frequency >= 115
+                    else ->
+                        abs(top.word.length - composing.length) <= 1 && top.editCost <= 1.05 && top.frequency >= 80
+                }
+            )
 
         val finalList = ArrayList<SuggestionCandidate>(maxResults)
         if (top != null) {
             finalList += SuggestionCandidate(
                 word = top.word,
                 score = top.score,
-                isVerbatim = top.word.equals(composing, ignoreCase = true),
+                isVerbatim = top.word == composing || (!isEnglishStandaloneI && top.word.equals(composing, ignoreCase = true)),
                 isAutoCorrectTarget = shouldAutoCorrect,
             )
         }
 
-        val topDiffers = top == null || !top.word.equals(composing, ignoreCase = true)
+        val topDiffers = top == null ||
+            !top.word.equals(composing, ignoreCase = true) ||
+            (isEnglishStandaloneI && top.word != composing)
         if (topDiffers && finalList.size < maxResults) {
             finalList += SuggestionCandidate(
                 word = composing,
