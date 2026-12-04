@@ -1,35 +1,90 @@
+<div align="center">
+
+<img src="docs/images/hero-banner.png" alt="Klavia: 100% offline Material 3 Expressive Android keyboard" width="100%" />
+
+<br />
+
 # Klavia
 
-Open-source, 100% offline Android keyboard (IME) built with **Jetpack Compose** and **Material 3 Expressive** (Direction B — *"Soft Capsules"*).
+An open-source, 100% offline Android keyboard built with Jetpack Compose and Material 3 Expressive.
 
-- **Zero network access:** `android.permission.INTERNET` is absent from the manifest and verified in CI on every build.
-- **Material 3 Expressive (`material3:1.5.0`):** `MaterialExpressiveTheme`, `MotionScheme.expressive()` spring physics, shape morphing on press/toggles, Google Sans Bold typography, Dynamic Color (Android 12+), 4 tonal palettes (Sage, Terracotta, Violet, Ocean), **Custom Accent Theme Editor** (any color via swatches or Hue slider), **AMOLED Pure Black** dark mode, configurable **key corner shapes** (*Capsules 28dp* / *Rounded 16dp* / *Compact 10dp*), and a `MaterialShapes.SoftBurst` Incognito hat-and-glasses badge.
-- **Configurable Suggestion Strip:** Independent controls to toggle primary suggestion expansion vs. 3 balanced slots, toggle primary highlight color, and customize the exact highlight accent with live preview and automatic contrast text.
-- **One-Handed & Wide-Screen Split Layouts:** Left/Right one-handed mode with instant side-dock Flip/Expand controls and 1-tap Master Menu toggle, plus automatic or forced split keyboard layout with dual spacebars for tablets and foldables (`>= 600dp`).
-- **6 Built-In Layouts & Offline Dictionary Import:** Russian (`ЙЦУКЕН`), English (`QWERTY`), Ukrainian (`ЙЦУКЕН`), German (`QWERTZ`), French (`AZERTY`), and Spanish (`QWERTY`), plus 100% offline local dictionary import via Android Storage Access Framework (`.kdict`, AOSP/HeliBoard `.combined`, and plain `.txt` wordlists).
-- **Offline Spatial T9 & SHARK² Glide Typing:** 75,000 Russian + 60,000 English words and 40,000+ CSR-indexed bigrams per language; AOSP LatinIME-inspired 2D touch-coordinate `(x, y)` proximity scoring, bigram context seeding, missed-space splitting (`приветкак` → `привет как`, `howare` → `how are`), slang/abbreviation/laughter protection, session-only reject memory, and SHARK² continuous swipe decoding.
-- **Inline Math Suggestions:** Typing expressions like `50*50`, `50/50`, `(12+8)*3`, `200-15%` surfaces exact results (`2500`, `= 2500`) right in the suggestion bar.
-- **Android 17 Noto 3D Emoji for All Android Versions:** All 1,721 official Unicode 18.0 emojis packed into a memory-mapped WebP asset (`noto3d.kemo`) rendered in Google's Android 17 3D style on API 26+, with 2 tabs (*Recents* + *All*) and smooth fixed-height GPU panel transitions.
-- **Daily-driver features:** 3×4 Numpad & Phone grids, contextual Email/URI keys, spacebar cursor swipe, Backspace word-delete swipe, Clipboard history with pinning, Android 11+ Inline Autofill (Bitwarden/KeePassDX/SMS OTP), automatic Incognito mode for login & password fields, and Direct Boot (`directBootAware="true"`).
+[![Release](https://img.shields.io/github/v/release/emeraldstar1337/klavia?style=flat-square&color=4C662B)](https://github.com/emeraldstar1337/klavia/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/emeraldstar1337/klavia/ci.yml?style=flat-square&label=CI)](https://github.com/emeraldstar1337/klavia/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-Apache--2.0-386663?style=flat-square)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-1F4E4B?style=flat-square)](app/build.gradle.kts)
+[![Network Permissions](https://img.shields.io/badge/INTERNET%20permission-None-2E7D5B?style=flat-square)](app/src/main/AndroidManifest.xml)
 
-## Modules
-- `:core-model` — layouts (RU/EN/UK/DE/FR/ES + split mode), settings, inline math evaluator, and `InputPolicyResolver`
-- `:dict-compiler` — deterministic `.kdict` binary compiler + vendored open corpora
-- `:engine` — pure-Kotlin CSR `.kdict` reader, 2D spatial T9 engine, and SHARK² glide decoder
-- `:app` — `KlaviaInputMethodService`, M3E Compose UI, Android 17 Noto 3D Emoji pack, offline SAF dictionary importer, Direct Boot storage, Inline Autofill, and `SettingsActivity`
+[Download APK (v1.0.0)](https://github.com/emeraldstar1337/klavia/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
 
-## Build & Install
+</div>
 
-No Android NDK is required — the entire engine is pure Kotlin.
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/showcase-themes.png" alt="Klavia Sage Light T9, AMOLED Black Inline Math, and Auto Incognito with Bitwarden Autofill" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/showcase-features.png" alt="Klavia Android 17 Noto 3D Emoji panel, One-Handed mode with clipboard paste chip, and Custom Theme Editor" width="100%" />
+</p>
+
+## Privacy guarantees
+
+Klavia does not declare `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, or `ACCESS_WIFI_STATE`. GitHub Actions runs `aapt2 dump permissions` on the compiled APK during every pull request and fails the build if a network permission appears.
+
+Password fields and sign-in fields switch the keyboard into Incognito mode automatically, turning on the hat-and-glasses `SoftBurst` badge and blocking clipboard history capture. Sensitive clipboard entries marked with `EXTRA_IS_SENSITIVE` on Android 13 or later appear masked as `••••••••` in the suggestion bar for 60 seconds and never write to disk. Direct Boot support (`directBootAware="true"`) stores keyboard settings in device-encrypted storage while isolating personal clipboard history behind user unlock.
+
+## Features
+
+| Area | What ships in Klavia 1.0.0 |
+| --- | --- |
+| Design and themes | Material 3 Expressive (`material3:1.5.0`) with `MotionScheme.expressive()` springs, Google Sans typography, Dynamic Color on Android 12+, four built-in palettes (Sage, Terracotta, Violet, Ocean), custom accent color editor (swatches and Hue slider), pure `#000000` AMOLED dark mode, three key corner styles (28 dp capsules, 16 dp rounded, 10 dp compact), and a Material You monochrome launcher icon. |
+| Typing and prediction | Pure-Kotlin spatial T9 engine with 74,967 Russian words, 59,979 English words, and 40,000+ CSR-indexed bigrams per language; 2D touch-coordinate proximity scoring, bigram context seeding, missed-space splitting (`приветкак` -> `привет как`, `howare` -> `how are`), slang and laughter protection, session-only reject memory, and SHARK² glide typing. |
+| Suggestion bar tools | Inline math evaluation for expressions like `50*50`, `200-15%`, and `(12+8)*3`; 1-tap clipboard paste chip for freshly copied text; Android 11+ inline autofill for Bitwarden, KeePassDX, Google Password Manager, and SMS OTP; independent toggles for primary suggestion expansion, highlight state, and custom highlight color. |
+| Layouts and languages | Built-in Russian (ЙЦУКЕН), English (QWERTY), Ukrainian (ЙЦУКЕН), German (QWERTZ), French (AZERTY), and Spanish (QWERTY) layouts; 3x4 numpad and phone grids; contextual email and URI keys; offline local dictionary import via Android Storage Access Framework (`.kdict`, AOSP/HeliBoard `.combined`, and `.txt`). |
+| Ergonomics and gestures | Left or right one-handed mode with a side dock to flip sides or expand back to full width; automatic (`>= 600 dp`) and manual split layout with dual spacebars; spacebar horizontal cursor swipe; Backspace swipe to delete whole words; long-press alternates with subtle top-dome hints (`ё` on `е`, `ъ` on `ь`, digits `1` to `0`). |
+| Emoji and clipboard | All 1,721 official Unicode 18.0 emojis rendered in Google's Android 17 Noto 3D style on Android 8+ from a memory-mapped WebP asset pack (`noto3d.kemo`); two-tab emoji picker (Recents and All); local clipboard history with pinning and retention controls. |
+
+## Installation
+
+1. Download `Klavia-1.0.0.apk` from the [latest GitHub release](https://github.com/emeraldstar1337/klavia/releases/latest) and install it on Android 8.0 (API 26) or newer.
+2. Open **Klavia** from your app drawer.
+3. Tap the system input settings button and turn on **Klavia**.
+4. Switch your active keyboard to **Klavia** using the input method picker.
+
+To display Bitwarden passwords directly in the top bar, open Bitwarden, go to **Settings > Autofill**, and turn on **Display autofill suggestions > Inline**.
+
+## Architecture
+
+No Android NDK is required; the entire prediction engine, binary dictionary reader, and swipe decoder run in Kotlin.
+
+| Module | Responsibility |
+| --- | --- |
+| `:core-model` | Keyboard layouts (RU, EN, UK, DE, FR, ES, numpad, phone, split), settings data models, inline math evaluator, and `InputPolicyResolver`. |
+| `:dict-compiler` | Deterministic `.kdict` binary compiler and vendored open-source RU/EN text corpora. |
+| `:engine` | Zero-allocation CSR `.kdict` reader, 2D spatial T9 engine, and SHARK² glide decoder. |
+| `:app` | `KlaviaInputMethodService`, Jetpack Compose M3 Expressive UI, memory-mapped Android 17 Noto 3D Emoji pack, offline SAF dictionary importer, Direct Boot storage, inline autofill bridge, and `SettingsActivity`. |
+
+## Build from source
+
+Prerequisites: JDK 17 and Android SDK (compileSdk 37, build-tools 36.0.0 or newer).
 
 ```bash
+git clone https://github.com/emeraldstar1337/klavia.git
+cd klavia
+
+# Run unit tests, Android Lint, and build a minified release APK
 ./gradlew test lintDebug assembleRelease
+
+# Install to a connected device
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-### Release Signing (Optional)
+### Release signing
 
-By default, `assembleRelease` falls back to the local debug keystore for convenient development builds. For signed public releases, either create an untracked `keystore.properties` in the repository root:
+Without signing credentials, `assembleRelease` falls back to the local debug keystore for development builds. For signed public releases, create an untracked `keystore.properties` file in the repository root:
 
 ```properties
 storeFile=/path/to/klavia-release.jks
@@ -38,12 +93,8 @@ keyAlias=klavia
 keyPassword=your-key-password
 ```
 
-or pass the equivalent environment variables (`KLAVIA_KEYSTORE_PATH`, `KLAVIA_KEYSTORE_PASSWORD`, `KLAVIA_KEY_ALIAS`, `KLAVIA_KEY_PASSWORD`).
+You can pass the same four values through environment variables instead: `KLAVIA_KEYSTORE_PATH`, `KLAVIA_KEYSTORE_PASSWORD`, `KLAVIA_KEY_ALIAS`, and `KLAVIA_KEY_PASSWORD`.
 
-## Contributing
+## Acknowledgments and licenses
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
-
-## Acknowledgments & Licenses
-
-Klavia is licensed under the **Apache License 2.0** — see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full attribution of **AOSP LatinIME** (Apache-2.0), **Leipzig Corpora Collection / Helium314 `aosp-dictionaries`** (CC BY 4.0), **SymSpell** (MIT), **Google Sans** (OFL-1.1), and **Google Noto 3D Emoji** (OFL-1.1 / Apache-2.0).
+Klavia is licensed under the [Apache License 2.0](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full attribution of AOSP LatinIME (Apache-2.0), Leipzig Corpora Collection and Helium314 `aosp-dictionaries` (CC BY 4.0), SymSpell (MIT), Google Sans (OFL-1.1), and Google Noto 3D Emoji (OFL-1.1 and Apache-2.0).
