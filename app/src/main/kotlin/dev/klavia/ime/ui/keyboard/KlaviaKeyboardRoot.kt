@@ -1,5 +1,6 @@
 package dev.klavia.ime.ui.keyboard
 
+import android.view.View
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,7 +53,6 @@ import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.data.ClipboardItemModel
 import dev.klavia.ime.ime.ClipboardSuggestion
-import dev.klavia.ime.ime.InlineAutofillState
 import dev.klavia.ime.ime.KeyboardUiState
 import dev.klavia.ime.ui.panels.ClipboardPanel
 import dev.klavia.ime.ui.panels.EmojiPanel
@@ -67,7 +67,7 @@ private val SmoothPanelEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 fun KlaviaKeyboardRoot(
     uiState: KeyboardUiState,
     settings: KlaviaSettings,
-    inlineAutofillState: InlineAutofillState,
+    inlineAutofillViews: List<View>,
     clipboardSuggestion: ClipboardSuggestion?,
     clipboardItems: List<ClipboardItemModel>,
     recentEmojis: List<String>,
@@ -144,7 +144,7 @@ fun KlaviaKeyboardRoot(
                     inlineMath = uiState.inlineMath,
                     clipboardSuggestion = clipboardSuggestion,
                     isComposing = uiState.composingWord.isNotEmpty(),
-                    inlineAutofillState = inlineAutofillState,
+                    inlineAutofillViews = inlineAutofillViews,
                     showSuggestionsEnabled = settings.showSuggestions && uiState.policy.allowSuggestions,
                     expandPrimarySuggestion = settings.expandPrimarySuggestion,
                     highlightPrimarySuggestion = settings.highlightPrimarySuggestion,

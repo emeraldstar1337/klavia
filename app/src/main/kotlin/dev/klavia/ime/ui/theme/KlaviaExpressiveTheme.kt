@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -121,36 +122,74 @@ fun KlaviaExpressiveTheme(
         ThemeMode.DARK -> true
     }
 
-    val target = KlaviaColorSchemes.resolve(
-        context = context,
-        palette = palette,
-        useDynamicColor = useDynamicColor,
-        darkTheme = darkTheme,
-        incognito = incognito,
-        amoledBlack = amoledBlack,
-        customAccentArgb = customAccentArgb,
-    )
+    val target = remember(context, palette, useDynamicColor, darkTheme, incognito, amoledBlack, customAccentArgb) {
+        KlaviaColorSchemes.resolve(
+            context = context,
+            palette = palette,
+            useDynamicColor = useDynamicColor,
+            darkTheme = darkTheme,
+            incognito = incognito,
+            amoledBlack = amoledBlack,
+            customAccentArgb = customAccentArgb,
+        )
+    }
 
-    val motion = MotionScheme.expressive()
-    val effectsSpec = motion.defaultEffectsSpec<Color>()
+    val motion = remember { MotionScheme.expressive() }
+    val effectsSpec = remember(motion) { motion.defaultEffectsSpec<Color>() }
 
-    val animatedScheme: ColorScheme = target.copy(
-        primary = animateColorAsState(target.primary, effectsSpec, label = "primary").value,
-        onPrimary = animateColorAsState(target.onPrimary, effectsSpec, label = "onPrimary").value,
-        primaryContainer = animateColorAsState(target.primaryContainer, effectsSpec, label = "primaryContainer").value,
-        onPrimaryContainer = animateColorAsState(target.onPrimaryContainer, effectsSpec, label = "onPrimaryContainer").value,
-        secondaryContainer = animateColorAsState(target.secondaryContainer, effectsSpec, label = "secondaryContainer").value,
-        onSecondaryContainer = animateColorAsState(target.onSecondaryContainer, effectsSpec, label = "onSecondaryContainer").value,
-        tertiary = animateColorAsState(target.tertiary, effectsSpec, label = "tertiary").value,
-        onTertiary = animateColorAsState(target.onTertiary, effectsSpec, label = "onTertiary").value,
-        tertiaryContainer = animateColorAsState(target.tertiaryContainer, effectsSpec, label = "tertiaryContainer").value,
-        onTertiaryContainer = animateColorAsState(target.onTertiaryContainer, effectsSpec, label = "onTertiaryContainer").value,
-        surfaceContainer = animateColorAsState(target.surfaceContainer, effectsSpec, label = "surfaceContainer").value,
-        surfaceContainerHigh = animateColorAsState(target.surfaceContainerHigh, effectsSpec, label = "surfaceContainerHigh").value,
-        surfaceContainerHighest = animateColorAsState(target.surfaceContainerHighest, effectsSpec, label = "surfaceContainerHighest").value,
-        onSurface = animateColorAsState(target.onSurface, effectsSpec, label = "onSurface").value,
-        onSurfaceVariant = animateColorAsState(target.onSurfaceVariant, effectsSpec, label = "onSurfaceVariant").value,
-    )
+    val primary = animateColorAsState(target.primary, effectsSpec, label = "primary").value
+    val onPrimary = animateColorAsState(target.onPrimary, effectsSpec, label = "onPrimary").value
+    val primaryContainer = animateColorAsState(target.primaryContainer, effectsSpec, label = "primaryContainer").value
+    val onPrimaryContainer = animateColorAsState(target.onPrimaryContainer, effectsSpec, label = "onPrimaryContainer").value
+    val secondaryContainer = animateColorAsState(target.secondaryContainer, effectsSpec, label = "secondaryContainer").value
+    val onSecondaryContainer = animateColorAsState(target.onSecondaryContainer, effectsSpec, label = "onSecondaryContainer").value
+    val tertiary = animateColorAsState(target.tertiary, effectsSpec, label = "tertiary").value
+    val onTertiary = animateColorAsState(target.onTertiary, effectsSpec, label = "onTertiary").value
+    val tertiaryContainer = animateColorAsState(target.tertiaryContainer, effectsSpec, label = "tertiaryContainer").value
+    val onTertiaryContainer = animateColorAsState(target.onTertiaryContainer, effectsSpec, label = "onTertiaryContainer").value
+    val surfaceContainer = animateColorAsState(target.surfaceContainer, effectsSpec, label = "surfaceContainer").value
+    val surfaceContainerHigh = animateColorAsState(target.surfaceContainerHigh, effectsSpec, label = "surfaceContainerHigh").value
+    val surfaceContainerHighest = animateColorAsState(target.surfaceContainerHighest, effectsSpec, label = "surfaceContainerHighest").value
+    val onSurface = animateColorAsState(target.onSurface, effectsSpec, label = "onSurface").value
+    val onSurfaceVariant = animateColorAsState(target.onSurfaceVariant, effectsSpec, label = "onSurfaceVariant").value
+
+    // Memoize ColorScheme so typing keystrokes never allocate a new ColorScheme or recompose all 35 keys
+    val animatedScheme: ColorScheme = remember(
+        target,
+        primary,
+        onPrimary,
+        primaryContainer,
+        onPrimaryContainer,
+        secondaryContainer,
+        onSecondaryContainer,
+        tertiary,
+        onTertiary,
+        tertiaryContainer,
+        onTertiaryContainer,
+        surfaceContainer,
+        surfaceContainerHigh,
+        surfaceContainerHighest,
+        onSurface,
+        onSurfaceVariant,
+    ) {
+        target.copy(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = primaryContainer,
+            onPrimaryContainer = onPrimaryContainer,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = onSecondaryContainer,
+            tertiary = tertiary,
+            onTertiary = onTertiary,
+            tertiaryContainer = tertiaryContainer,
+            onTertiaryContainer = onTertiaryContainer,
+            surfaceContainer = surfaceContainer,
+            surfaceContainerHigh = surfaceContainerHigh,
+            surfaceContainerHighest = surfaceContainerHighest,
+            onSurface = onSurface,
+            onSurfaceVariant = onSurfaceVariant,
+        )
+    }
 
     MaterialExpressiveTheme(
         colorScheme = animatedScheme,

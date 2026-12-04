@@ -9,6 +9,7 @@ import dev.klavia.core.model.InputPolicy
 import dev.klavia.core.model.KlaviaSettings
 import dev.klavia.ime.data.DirectBootStorageGateway
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,7 +81,9 @@ class ClipboardMonitor(
                 _freshSuggestion.value = null
             }
         }
-        captureCurrentClip(fromFocusCheck = true)
+        scope.launch(Dispatchers.IO) {
+            captureCurrentClip(fromFocusCheck = true)
+        }
     }
 
     fun dismissSuggestion() {

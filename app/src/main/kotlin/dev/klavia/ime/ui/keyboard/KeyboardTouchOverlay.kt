@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -531,26 +532,16 @@ fun KeyboardGridWithGestures(
                         if (key.role == KeyVisualRole.SPACER) {
                             Box(modifier = Modifier.weight(key.weight))
                         } else {
-                            val isPressed = pressedKeyIds.values.any { it == key.id }
-                            KeyboardKeyCell(
+                            KeyCellSlot(
                                 key = key,
-                                isPressed = isPressed,
+                                pressedKeyIds = pressedKeyIds,
                                 shiftState = shiftState,
                                 showBorders = showKeyBorders,
                                 rowHeightDp = rowHeightDp,
                                 keyCornerStyle = keyCornerStyle,
-                                modifier = Modifier
-                                    .weight(key.weight)
-                                    .onGloballyPositioned { coords ->
-                                        val posInGrid = coords.positionInRoot() - gridOriginInRoot
-                                        val rect = Rect(
-                                            left = posInGrid.x,
-                                            top = posInGrid.y,
-                                            right = posInGrid.x + coords.size.width,
-                                            bottom = posInGrid.y + coords.size.height,
-                                        )
-                                        hitBoxRegistry.updateBounds(key.id, rect)
-                                    },
+                                hitBoxRegistry = hitBoxRegistry,
+                                gridOriginProvider = { gridOriginInRoot },
+                                modifier = Modifier.weight(key.weight),
                             )
                         }
                     }
@@ -670,6 +661,42 @@ fun KeyboardGridWithGestures(
             }
         }
     }
+}
+
+@Composable
+private fun KeyCellSlot(
+    key: KeySpec,
+    pressedKeyIds: Map<PointerId, String>,
+    shiftState: ShiftState,
+    showBorders: Boolean,
+    rowHeightDp: Int,
+    keyCornerStyle: KeyCornerStyle,
+    hitBoxRegistry: KeyHitBoxRegistry,
+    gridOriginProvider: () -> Offset,
+    modifier: Modifier = Modifier,
+) {
+    // Scoped derivedStateOf isolates press updates so tapping one key never recomposes the other 34 keys.
+    val isPressed by remember(key.id) {
+        derivedStateOf { pressedKeyIds.containsValue(key.id) }
+    }
+    KeyboardKeyCell(
+        key = key,
+        isPressed = isPressed,
+        shiftState = shiftState,
+        showBorders = showBorders,
+        rowHeightDp = rowHeightDp,
+        keyCornerStyle = keyCornerStyle,
+        modifier = modifier.onGloballyPositioned { coords ->
+            val posInGrid = coords.positionInRoot() - gridOriginProvider()
+            val rect = Rect(
+                left = posInGrid.x,
+                top = posInGrid.y,
+                right = posInGrid.x + coords.size.width,
+                bottom = posInGrid.y + coords.size.height,
+            )
+            hitBoxRegistry.updateBounds(key.id, rect)
+        },
+    )
 }
 
 private enum class GestureMode {

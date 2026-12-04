@@ -16,6 +16,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -159,93 +160,129 @@ class KlaviaInputMethodService :
             setContent {
                 val uiState by controller.uiState.collectAsState()
                 val settings by prefsRepository.settings.collectAsState()
-                val inlineAutofillState by inlineAutofillHandler.inlineState.collectAsState()
+                val inlineViews by inlineAutofillHandler.inlineViews.collectAsState()
                 val clipboardSuggestion by clipboardMonitor.freshSuggestion.collectAsState()
                 val clipboardItems by clipboardItemsFlow.collectAsState()
                 val recentEmojis by recentEmojisFlow.collectAsState()
                 val isUnlocked by storageGateway.isUnlocked.collectAsState()
 
-                KlaviaKeyboardRoot(
-                    uiState = uiState,
-                    settings = settings,
-                    inlineAutofillState = inlineAutofillState,
-                    clipboardSuggestion = clipboardSuggestion,
-                    clipboardItems = clipboardItems,
-                    recentEmojis = recentEmojis,
-                    emojiPack = emojiPack,
-                    isDirectBootLocked = !isUnlocked,
-                    onKeyTap = { action, touchPoint ->
-                        controller.onKeyTap(action, touchPoint = touchPoint)
-                    },
-                    onLongPressAlternate = { alt ->
-                        controller.onLongPressAlternate(alt)
-                    },
-                    onGlobeLongPress = { showSystemImePicker() },
-                    onGlideComplete = { pts, geo ->
-                        controller.onGlideComplete(pts, geo)
-                    },
-                    onSpacebarCursorMove = { steps -> controller.onSpacebarCursorMove(steps) },
-                    onBackspaceSwipeDeleteWord = { controller.onBackspaceSwipeDeleteWord() },
-                    onSuggestionTap = { candidate -> controller.onSuggestionTap(candidate) },
-                    onInlineMathTap = { replace -> controller.onInlineMathTap(replace) },
-                    onClipboardSuggestionPaste = { text ->
+                // Remember all IME callbacks so keystroke recompositions never allocate new lambdas
+                // or defeat Compose skipping on KeyboardGridWithGestures.
+                val onKeyTap = remember { { action: dev.klavia.core.model.KeyAction, tp: dev.klavia.engine.dict.TypedTouchPoint? -> controller.onKeyTap(action, touchPoint = tp) } }
+                val onLongPressAlternate = remember { { alt: String -> controller.onLongPressAlternate(alt) } }
+                val onGlobeLongPress = remember { { showSystemImePicker() } }
+                val onGlideComplete = remember { { pts: List<dev.klavia.engine.dict.GlidePoint>, geo: dev.klavia.engine.geometry.LayoutGeometry -> controller.onGlideComplete(pts, geo) } }
+                val onSpacebarCursorMove = remember { { steps: Int -> controller.onSpacebarCursorMove(steps) } }
+                val onBackspaceSwipeDeleteWord = remember { { controller.onBackspaceSwipeDeleteWord() } }
+                val onSuggestionTap = remember { { candidate: dev.klavia.engine.dict.SuggestionCandidate -> controller.onSuggestionTap(candidate) } }
+                val onInlineMathTap = remember { { replace: Boolean -> controller.onInlineMathTap(replace) } }
+                val onClipboardSuggestionPaste = remember {
+                    { text: String ->
                         controller.onCommitDirectText(text)
                         clipboardMonitor.dismissSuggestion()
-                    },
-                    onClipboardSuggestionDismiss = {
-                        clipboardMonitor.dismissSuggestion()
-                    },
-                    onToggleMasterMenu = { controller.onToggleMasterMenu() },
-                    onOpenPanel = { panel ->
-                        controller.onSetActivePanel(panel)
-                    },
-                    onToggleIncognito = {
+                    }
+                }
+                val onClipboardSuggestionDismiss = remember { { clipboardMonitor.dismissSuggestion() } }
+                val onToggleMasterMenu = remember { { controller.onToggleMasterMenu() } }
+                val onOpenPanel = remember { { panel: ActivePanel -> controller.onSetActivePanel(panel) } }
+                val onToggleIncognito = remember {
+                    {
                         controller.onToggleIncognito()
                         refreshAuxiliaryData()
-                    },
-                    onSetOneHandedMode = { mode ->
+                    }
+                }
+                val onSetOneHandedMode = remember {
+                    { mode: dev.klavia.core.model.OneHandedMode ->
                         serviceScope.launch {
                             prefsRepository.update { it.copy(oneHandedMode = mode) }
                         }
-                    },
-                    onSplitModeChanged = { split ->
-                        controller.setSplitLayoutActive(split)
-                    },
-                    onEmojiSelected = { emoji ->
+                        Unit
+                    }
+                }
+                val onSplitModeChanged = remember { { split: Boolean -> controller.setSplitLayoutActive(split) } }
+                val onEmojiSelected = remember {
+                    { emoji: String ->
                         controller.onCommitDirectText(emoji)
                         serviceScope.launch {
                             storageGateway.recordRecentEmoji(emoji, controller.uiState.value.policy)
                             refreshAuxiliaryData()
                         }
-                    },
-                    onClipboardPaste = { text ->
+                        Unit
+                    }
+                }
+                val onClipboardPaste = remember {
+                    { text: String ->
                         controller.onCommitDirectText(text)
                         clipboardMonitor.dismissIfMatches(text)
                         controller.onSetActivePanel(ActivePanel.KEYBOARD)
-                    },
-                    onClipboardTogglePin = { id ->
+                    }
+                }
+                val onClipboardTogglePin = remember {
+                    { id: Long ->
                         serviceScope.launch {
                             storageGateway.togglePinClipboardItem(id)
                             refreshAuxiliaryData()
                         }
-                    },
-                    onClipboardDelete = { id ->
+                        Unit
+                    }
+                }
+                val onClipboardDelete = remember {
+                    { id: Long ->
                         serviceScope.launch {
                             storageGateway.deleteClipboardItem(id)
                             refreshAuxiliaryData()
                         }
-                    },
-                    onClipboardClearUnpinned = {
+                        Unit
+                    }
+                }
+                val onClipboardClearUnpinned = remember {
+                    {
                         serviceScope.launch {
                             storageGateway.clearUnpinnedClipboard()
                             refreshAuxiliaryData()
                         }
-                    },
-                    onOpenSettings = { openSettingsApp() },
-                    onHapticTick = { strong ->
+                        Unit
+                    }
+                }
+                val onOpenSettings = remember { { openSettingsApp() } }
+                val onHapticTick = remember {
+                    { strong: Boolean ->
                         val s = prefsRepository.settings.value
                         hapticController.performKeyFeedback(s.hapticStrength, s.soundOnKeypress, strong)
-                    },
+                    }
+                }
+
+                KlaviaKeyboardRoot(
+                    uiState = uiState,
+                    settings = settings,
+                    inlineAutofillViews = inlineViews,
+                    clipboardSuggestion = clipboardSuggestion,
+                    clipboardItems = clipboardItems,
+                    recentEmojis = recentEmojis,
+                    emojiPack = emojiPack,
+                    isDirectBootLocked = !isUnlocked,
+                    onKeyTap = onKeyTap,
+                    onLongPressAlternate = onLongPressAlternate,
+                    onGlobeLongPress = onGlobeLongPress,
+                    onGlideComplete = onGlideComplete,
+                    onSpacebarCursorMove = onSpacebarCursorMove,
+                    onBackspaceSwipeDeleteWord = onBackspaceSwipeDeleteWord,
+                    onSuggestionTap = onSuggestionTap,
+                    onInlineMathTap = onInlineMathTap,
+                    onClipboardSuggestionPaste = onClipboardSuggestionPaste,
+                    onClipboardSuggestionDismiss = onClipboardSuggestionDismiss,
+                    onToggleMasterMenu = onToggleMasterMenu,
+                    onOpenPanel = onOpenPanel,
+                    onToggleIncognito = onToggleIncognito,
+                    onSetOneHandedMode = onSetOneHandedMode,
+                    onSplitModeChanged = onSplitModeChanged,
+                    onEmojiSelected = onEmojiSelected,
+                    onClipboardPaste = onClipboardPaste,
+                    onClipboardTogglePin = onClipboardTogglePin,
+                    onClipboardDelete = onClipboardDelete,
+                    onClipboardClearUnpinned = onClipboardClearUnpinned,
+                    onOpenSettings = onOpenSettings,
+                    onHapticTick = onHapticTick,
                 )
             }
         }
