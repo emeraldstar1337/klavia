@@ -1,0 +1,3 @@
+- Expanded long-press symbols on digits 0-9 (Number Row, ?123, Numpad): superscripts (⁰-⁹), subscripts (₀-₉), fractions (½, ⅓, ¼, ¾, ⅛, ⅞, etc.), ∞, °, ∅, ‰, and №.
+- Rich math, logic, arrows, Greek letters, currencies, temperatures, checkmarks, and typography across ?123 and =\< symbol layers.
+- Adaptive 2-row long-press popup grid with smooth 2D thumb selection and edge-aware direction.

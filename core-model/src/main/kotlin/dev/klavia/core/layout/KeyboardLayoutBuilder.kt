@@ -14,42 +14,109 @@ object KeyboardLayoutBuilder {
 
     private val numberRowChars = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 
+    /**
+     * Long-press alternates for digits 0–9 (shared by Number Row, ?123 symbols, and Numpad):
+     * superscripts (⁰¹²³⁴⁵⁶⁷⁸⁹), subscripts (₀₁₂₃₄₅₆₇₈₉), Unicode fractions, and key math marks.
+     */
+    private val digitAlternates: Map<String, List<String>> = mapOf(
+        "1" to listOf("¹", "₁", "½", "⅓", "¼", "⅕", "⅙", "⅛", "⅐", "⅑", "⅒"),
+        "2" to listOf("²", "₂", "⅔", "⅖", "№"),
+        "3" to listOf("³", "₃", "¾", "⅜", "⅗"),
+        "4" to listOf("⁴", "₄", "⅘"),
+        "5" to listOf("⁵", "₅", "⅚", "⅝"),
+        "6" to listOf("⁶", "₆"),
+        "7" to listOf("⁷", "₇", "⅞"),
+        "8" to listOf("⁸", "₈", "∞"),
+        "9" to listOf("⁹", "₉"),
+        "0" to listOf("⁰", "₀", "°", "∅", "‰", "‱", "№"),
+    )
+
+    private val symbolsPrimaryAlternates: Map<String, List<String>> = digitAlternates + mapOf(
+        "@" to listOf("©", "®", "™", "№", "§"),
+        "#" to listOf("№", "§", "¶", "†", "‡", "⌘"),
+        "₽" to listOf("$", "€", "£", "₴", "₸", "¥", "₿", "₺"),
+        "_" to listOf("—", "–", "¯", "‾", "‿"),
+        "&" to listOf("§", "¶", "∧", "∨", "¬", "⊕"),
+        "-" to listOf("—", "–", "−", "±", "∓", "⁻", "₋", "→", "←", "↔"),
+        "+" to listOf("±", "∓", "⁺", "₊", "×", "÷", "∑", "∏"),
+        "(" to listOf("[", "{", "⟨", "‹", "«", "⁽", "₍"),
+        ")" to listOf("]", "}", "⟩", "›", "»", "⁾", "₎"),
+        "/" to listOf("\\", "⁄", "÷", "∕", "∥", "⊥", "∠"),
+        "*" to listOf("×", "·", "•", "★", "☆", "†", "‡", "※"),
+        "\"" to listOf("«", "»", "„", "“", "”", "″", "‟"),
+        "'" to listOf("’", "‘", "‚", "′", "`", "´", "ʻ"),
+        ":" to listOf("∶", "∷", "÷", "⋮", "⋯"),
+        ";" to listOf("…", "·", "•", "‣"),
+        "!" to listOf("¡", "‼", "⁉", "‽", "¬"),
+        "?" to listOf("¿", "⁈", "⁉", "‽", "⁇"),
+    )
+
+    private val symbolsSecondaryAlternates: Map<String, List<String>> = mapOf(
+        "~" to listOf("≈", "≃", "≅", "∼", "∝", "¬"),
+        "`" to listOf("´", "ˆ", "˜", "¨", "¯"),
+        "|" to listOf("‖", "¦", "∣", "∤", "│", "┃", "─"),
+        "•" to listOf("·", "◦", "▪", "▫", "■", "□", "◆", "◇", "●", "○"),
+        "√" to listOf("∛", "∜", "∫", "∬", "∮", "∑", "∏", "∂", "∇"),
+        "π" to listOf("α", "β", "γ", "θ", "λ", "μ", "σ", "φ", "ω", "Ω"),
+        "÷" to listOf("⁄", "∕", "∶", "±", "∓", "∞"),
+        "×" to listOf("·", "⋅", "⊗", "⊕", "∗", "∘"),
+        "§" to listOf("¶", "№", "†", "‡", "¤", "※"),
+        "Δ" to listOf("Σ", "Π", "Ω", "Φ", "Ψ", "Λ", "Γ", "Θ"),
+        "£" to listOf("₽", "₴", "₸", "₿", "₺", "₩", "₹", "₪"),
+        "¢" to listOf("‰", "‱", "¤", "₿"),
+        "€" to listOf("$", "₽", "£", "₴", "₸", "¥", "₿"),
+        "¥" to listOf("₩", "₹", "₺", "฿", "₫", "₦"),
+        "^" to listOf("↑", "↓", "←", "→", "↔", "↕", "⇒", "⇔", "ⁿ", "ₙ"),
+        "°" to listOf("℃", "℉", "′", "″", "∠", "⊥", "∥", "⌀"),
+        "=" to listOf("≠", "≈", "≡", "≤", "≥", "≪", "≫", "≔", "⁼", "₌"),
+        "{" to listOf("<", "≤", "≪", "⟨", "«", "⊂", "⊆", "∈", "∉"),
+        "}" to listOf(">", "≥", "≫", "⟩", "»", "⊃", "⊇", "∋", "∀", "∃"),
+        "\\" to listOf("/", "⁄", "∖", "△", "▽", "▲", "▼"),
+        "%" to listOf("‰", "‱", "№", "°"),
+        "©" to listOf("®", "™", "℗", "℠", "§"),
+        "®" to listOf("©", "™", "℗", "℠"),
+        "™" to listOf("©", "®", "℠", "℗"),
+        "✓" to listOf("✔", "✗", "✘", "✕", "★", "☆", "♥", "♦", "♠", "♣"),
+        "[" to listOf("⟨", "「", "『", "【", "‹", "«", "⌊", "⌈"),
+        "]" to listOf("⟩", "」", "』", "】", "›", "»", "⌋", "⌉"),
+    )
+
     private val ruRow1 = listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х")
     private val ruRow2 = listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э")
     private val ruRow3 = listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю")
 
     private val ruAlternates: Map<String, List<String>> = mapOf(
-        "й" to listOf("1"),
-        "ц" to listOf("2"),
-        "у" to listOf("3"),
-        "к" to listOf("4"),
-        "е" to listOf("ё", "5"),
-        "н" to listOf("6"),
-        "г" to listOf("7"),
-        "ш" to listOf("8"),
-        "щ" to listOf("9"),
-        "з" to listOf("0"),
-        "х" to listOf("-", "_"),
-        "ф" to listOf("@"),
-        "ы" to listOf("#"),
-        "в" to listOf("₽", "$"),
-        "а" to listOf("%"),
-        "п" to listOf("&"),
-        "р" to listOf("-"),
-        "о" to listOf("+"),
-        "л" to listOf("("),
-        "д" to listOf(")"),
-        "ж" to listOf("/"),
-        "э" to listOf("\""),
-        "я" to listOf("*"),
-        "ч" to listOf("'"),
-        "с" to listOf(":"),
-        "м" to listOf(";"),
-        "и" to listOf("!"),
-        "т" to listOf("?"),
+        "й" to listOf("1", "¹", "₁", "½", "⅓", "¼", "⅛"),
+        "ц" to listOf("2", "²", "₂", "⅔", "⅖"),
+        "у" to listOf("3", "³", "₃", "¾", "⅜"),
+        "к" to listOf("4", "⁴", "₄", "⅘"),
+        "е" to listOf("ё", "5", "⁵", "₅", "⅚", "⅝"),
+        "н" to listOf("6", "⁶", "₆"),
+        "г" to listOf("7", "⁷", "₇", "⅞"),
+        "ш" to listOf("8", "⁸", "₈", "∞"),
+        "щ" to listOf("9", "⁹", "₉"),
+        "з" to listOf("0", "⁰", "₀", "°", "∅", "‰"),
+        "х" to listOf("-", "_", "—", "–", "№"),
+        "ф" to listOf("@", "©", "®", "™"),
+        "ы" to listOf("#", "№", "§", "¶"),
+        "в" to listOf("₽", "$", "€", "£", "₴", "₸", "₿"),
+        "а" to listOf("%", "‰", "°", "℃"),
+        "п" to listOf("&", "§", "π", "±"),
+        "р" to listOf("-", "—", "–", "−", "→", "←", "↔"),
+        "о" to listOf("+", "±", "×", "÷", "=", "≠", "≈"),
+        "л" to listOf("(", "[", "{", "⟨", "«", "≤"),
+        "д" to listOf(")", "]", "}", "⟩", "»", "≥"),
+        "ж" to listOf("/", "\\", "⁄", "÷", "√"),
+        "э" to listOf("\"", "«", "»", "„", "“", "”"),
+        "я" to listOf("*", "×", "·", "•", "★", "✓"),
+        "ч" to listOf("'", "’", "′", "″", "`"),
+        "с" to listOf(":", "∶", "÷", "…"),
+        "м" to listOf(";", "…", "•", "·"),
+        "и" to listOf("!", "¡", "‼", "⁉", "‽"),
+        "т" to listOf("?", "¿", "⁈", "⁉", "‽"),
         "ь" to listOf("ъ"),
-        "б" to listOf("«", "\""),
-        "ю" to listOf("»", "…"),
+        "б" to listOf("«", "\"", "←", "⇐", "‹"),
+        "ю" to listOf("»", "…", "→", "⇒", "›"),
     )
 
     private val enRow1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
@@ -60,83 +127,91 @@ object KeyboardLayoutBuilder {
     private val ukRow2 = listOf("ф", "і", "в", "а", "п", "р", "о", "л", "д", "ж", "є")
     private val ukRow3 = listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю")
     private val ukAlternates: Map<String, List<String>> = ruAlternates + mapOf(
-        "е" to listOf("є", "5"),
-        "г" to listOf("ґ", "7"),
-        "і" to listOf("ї", "#"),
-        "є" to listOf("\""),
+        "е" to listOf("є", "5", "⁵", "₅", "⅚", "⅝"),
+        "г" to listOf("ґ", "7", "⁷", "₇", "⅞"),
+        "і" to listOf("ї", "#", "№", "§"),
+        "є" to listOf("\"", "«", "»"),
         "ь" to listOf("'", "ъ"),
-        "и" to listOf("і", "!"),
+        "и" to listOf("і", "!", "‼"),
     )
 
     private val deRow1 = listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p")
     private val deRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
     private val deRow3 = listOf("y", "x", "c", "v", "b", "n", "m")
     private val deAlternates: Map<String, List<String>> = mapOf(
-        "q" to listOf("1"), "w" to listOf("2"), "e" to listOf("3", "é", "€"), "r" to listOf("4"),
-        "t" to listOf("5"), "z" to listOf("6"), "u" to listOf("ü", "7", "ú"), "i" to listOf("8"),
-        "o" to listOf("ö", "9", "ó"), "p" to listOf("0"),
-        "a" to listOf("ä", "@", "á"), "s" to listOf("ß", "#"), "d" to listOf("€", "$"),
-        "f" to listOf("_"), "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"),
-        "k" to listOf("("), "l" to listOf(")"),
-        "y" to listOf("*"), "x" to listOf("\""), "c" to listOf("'"), "v" to listOf(":"),
-        "b" to listOf(";"), "n" to listOf("!"), "m" to listOf("?"),
+        "q" to listOf("1", "¹", "₁", "½", "⅓", "¼"), "w" to listOf("2", "²", "₂", "⅔"),
+        "e" to listOf("3", "é", "€", "³", "₃", "¾"), "r" to listOf("4", "⁴", "₄", "⅘"),
+        "t" to listOf("5", "⁵", "₅", "⅚"), "z" to listOf("6", "⁶", "₆"),
+        "u" to listOf("ü", "7", "ú", "⁷", "₇", "⅞"), "i" to listOf("8", "⁸", "₈", "∞"),
+        "o" to listOf("ö", "9", "ó", "⁹", "₉"), "p" to listOf("0", "⁰", "₀", "°", "∅"),
+        "a" to listOf("ä", "@", "á"), "s" to listOf("ß", "#", "§"), "d" to listOf("€", "$", "£", "₿"),
+        "f" to listOf("_", "—", "–"), "g" to listOf("&", "±"), "h" to listOf("-", "—", "–", "→", "←"),
+        "j" to listOf("+", "±", "=", "≠", "≈"), "k" to listOf("(", "[", "{", "«"), "l" to listOf(")", "]", "}", "»"),
+        "y" to listOf("*", "×", "•", "★"), "x" to listOf("\"", "„", "“", "«", "»"), "c" to listOf("'", "’", "′"),
+        "v" to listOf(":", "÷"), "b" to listOf(";", "…"), "n" to listOf("!", "¡", "‼"), "m" to listOf("?", "¿"),
     )
 
     private val frRow1 = listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p")
     private val frRow2 = listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m")
     private val frRow3 = listOf("w", "x", "c", "v", "b", "n")
     private val frAlternates: Map<String, List<String>> = mapOf(
-        "a" to listOf("à", "1", "â", "æ"), "z" to listOf("2"), "e" to listOf("é", "è", "ê", "ë", "3", "€"),
-        "r" to listOf("4"), "t" to listOf("5"), "y" to listOf("6", "ÿ"), "u" to listOf("ù", "û", "ü", "7"),
-        "i" to listOf("î", "ï", "8"), "o" to listOf("ô", "œ", "9"), "p" to listOf("0"),
-        "q" to listOf("@"), "s" to listOf("#"), "d" to listOf("€", "$"), "f" to listOf("_"),
-        "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"), "k" to listOf("("),
-        "l" to listOf(")"), "m" to listOf("/"),
-        "w" to listOf("*"), "x" to listOf("\""), "c" to listOf("ç", "'"), "v" to listOf(":"),
-        "b" to listOf(";"), "n" to listOf("!", "?"),
+        "a" to listOf("à", "1", "â", "æ", "¹", "₁", "½"), "z" to listOf("2", "²", "₂", "⅔"),
+        "e" to listOf("é", "è", "ê", "ë", "3", "€", "³", "₃"), "r" to listOf("4", "⁴", "₄", "¼"),
+        "t" to listOf("5", "⁵", "₅", "⅚"), "y" to listOf("6", "ÿ", "⁶", "₆"),
+        "u" to listOf("ù", "û", "ü", "7", "⁷", "₇"), "i" to listOf("î", "ï", "8", "⁸", "₈", "∞"),
+        "o" to listOf("ô", "œ", "9", "⁹", "₉"), "p" to listOf("0", "⁰", "₀", "°", "∅"),
+        "q" to listOf("@", "©", "®"), "s" to listOf("#", "§", "№"), "d" to listOf("€", "$", "£", "₿"),
+        "f" to listOf("_", "—", "–"), "g" to listOf("&", "±"), "h" to listOf("-", "—", "–", "→", "←"),
+        "j" to listOf("+", "±", "=", "≠", "≈"), "k" to listOf("(", "[", "{", "«"), "l" to listOf(")", "]", "}", "»"),
+        "m" to listOf("/", "\\", "⁄", "÷"),
+        "w" to listOf("*", "×", "•", "★"), "x" to listOf("\"", "«", "»"), "c" to listOf("ç", "'", "’"),
+        "v" to listOf(":", "÷"), "b" to listOf(";", "…"), "n" to listOf("!", "?"),
     )
 
     private val esRow1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
     private val esRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ")
     private val esRow3 = listOf("z", "x", "c", "v", "b", "n", "m")
     private val esAlternates: Map<String, List<String>> = mapOf(
-        "q" to listOf("1"), "w" to listOf("2"), "e" to listOf("é", "3", "€"), "r" to listOf("4"),
-        "t" to listOf("5"), "y" to listOf("6"), "u" to listOf("ú", "ü", "7"), "i" to listOf("í", "8"),
-        "o" to listOf("ó", "9"), "p" to listOf("0"),
-        "a" to listOf("á", "@"), "s" to listOf("#"), "d" to listOf("$", "€"), "f" to listOf("_"),
-        "g" to listOf("&"), "h" to listOf("-"), "j" to listOf("+"), "k" to listOf("("),
-        "l" to listOf(")"), "ñ" to listOf("/"),
-        "z" to listOf("*"), "x" to listOf("\""), "c" to listOf("'", "ç"), "v" to listOf(":"),
-        "b" to listOf(";"), "n" to listOf("!", "¡"), "m" to listOf("?", "¿"),
+        "q" to listOf("1", "¹", "₁", "½", "⅓", "¼"), "w" to listOf("2", "²", "₂", "⅔"),
+        "e" to listOf("é", "3", "€", "³", "₃", "¾"), "r" to listOf("4", "⁴", "₄", "⅘"),
+        "t" to listOf("5", "⁵", "₅", "⅚"), "y" to listOf("6", "⁶", "₆"),
+        "u" to listOf("ú", "ü", "7", "⁷", "₇", "⅞"), "i" to listOf("í", "8", "⁸", "₈", "∞"),
+        "o" to listOf("ó", "9", "⁹", "₉"), "p" to listOf("0", "⁰", "₀", "°", "∅"),
+        "a" to listOf("á", "@", "ª"), "s" to listOf("#", "§", "№"), "d" to listOf("$", "€", "£", "₿"),
+        "f" to listOf("_", "—", "–"), "g" to listOf("&", "±"), "h" to listOf("-", "—", "–", "→", "←"),
+        "j" to listOf("+", "±", "=", "≠", "≈"), "k" to listOf("(", "[", "{", "«"), "l" to listOf(")", "]", "}", "»"),
+        "ñ" to listOf("/", "\\", "⁄", "÷"),
+        "z" to listOf("*", "×", "•", "★"), "x" to listOf("\"", "«", "»"), "c" to listOf("'", "ç", "’"),
+        "v" to listOf(":", "÷"), "b" to listOf(";", "…"), "n" to listOf("!", "¡", "‼"), "m" to listOf("?", "¿"),
     )
 
     private val enAlternates: Map<String, List<String>> = mapOf(
-        "q" to listOf("1"),
-        "w" to listOf("2"),
-        "e" to listOf("3", "é", "è", "ê"),
-        "r" to listOf("4"),
-        "t" to listOf("5"),
-        "y" to listOf("6"),
-        "u" to listOf("7", "ü", "ú"),
-        "i" to listOf("8", "í", "ï"),
-        "o" to listOf("9", "ó", "ö"),
-        "p" to listOf("0"),
-        "a" to listOf("@", "á", "ä"),
-        "s" to listOf("#", "ß"),
-        "d" to listOf("$"),
-        "f" to listOf("_"),
-        "g" to listOf("&"),
-        "h" to listOf("-"),
-        "j" to listOf("+"),
-        "k" to listOf("("),
-        "l" to listOf(")"),
-        "z" to listOf("*"),
-        "x" to listOf("\""),
-        "c" to listOf("'", "ç"),
-        "v" to listOf(":"),
-        "b" to listOf(";"),
-        "n" to listOf("!", "ñ"),
-        "m" to listOf("?"),
+        "q" to listOf("1", "¹", "₁", "½", "⅓", "¼", "⅛"),
+        "w" to listOf("2", "²", "₂", "⅔", "⅖"),
+        "e" to listOf("3", "é", "è", "ê", "³", "₃", "¾"),
+        "r" to listOf("4", "⁴", "₄", "⅘"),
+        "t" to listOf("5", "⁵", "₅", "⅚", "⅝"),
+        "y" to listOf("6", "⁶", "₆"),
+        "u" to listOf("7", "ü", "ú", "⁷", "₇", "⅞"),
+        "i" to listOf("8", "í", "ï", "⁸", "₈", "∞"),
+        "o" to listOf("9", "ó", "ö", "⁹", "₉"),
+        "p" to listOf("0", "⁰", "₀", "°", "∅", "‰"),
+        "a" to listOf("@", "á", "ä", "©", "®"),
+        "s" to listOf("#", "ß", "§", "№"),
+        "d" to listOf("$", "€", "£", "₽", "¥", "₿"),
+        "f" to listOf("_", "—", "–"),
+        "g" to listOf("&", "§", "±"),
+        "h" to listOf("-", "—", "–", "−", "→", "←", "↔"),
+        "j" to listOf("+", "±", "×", "÷", "=", "≠", "≈"),
+        "k" to listOf("(", "[", "{", "⟨", "«", "≤"),
+        "l" to listOf(")", "]", "}", "⟩", "»", "≥"),
+        "z" to listOf("*", "×", "·", "•", "★", "✓"),
+        "x" to listOf("\"", "«", "»", "“", "”"),
+        "c" to listOf("'", "ç", "’", "′", "″"),
+        "v" to listOf(":", "∶", "÷"),
+        "b" to listOf(";", "…", "•"),
+        "n" to listOf("!", "ñ", "¡", "‼", "‽"),
+        "m" to listOf("?", "¿", "‽", "…"),
     )
 
     fun build(
@@ -168,9 +243,12 @@ object KeyboardLayoutBuilder {
 
         if (showNumberRow) {
             val numRow = numberRowChars.map { digit ->
+                val alts = digitAlternates[digit].orEmpty()
                 KeySpec(
                     id = "num_$digit",
                     label = digit,
+                    secondaryLabel = alts.firstOrNull(),
+                    alternates = alts,
                     action = KeyAction.Character(digit),
                     role = KeyVisualRole.LETTER,
                 )
@@ -196,7 +274,7 @@ object KeyboardLayoutBuilder {
             val visibleHint = when {
                 language == KeyboardLanguage.RU && ch == "е" -> alts.firstOrNull { it[0].isLetter() }
                 language == KeyboardLanguage.UK && (ch == "е" || ch == "г") -> alts.firstOrNull { it[0].isLetter() }
-                else -> digitHint ?: alts.firstOrNull { !it[0].isDigit() }
+                else -> digitHint ?: alts.firstOrNull { it[0].isLetter() }
             }
             KeySpec(
                 id = "letter_${language.code}_$ch",
@@ -277,8 +355,8 @@ object KeyboardLayoutBuilder {
         val row2 = listOf("@", "#", "₽", "_", "&", "-", "+", "(", ")", "/")
         val row3 = listOf("*", "\"", "'", ":", ";", "!", "?")
 
-        val r1 = row1.map { symKey(it) }
-        val r2 = row2.map { symKey(it, if (it == "₽") listOf("$", "€", "£", "₴") else emptyList()) }
+        val r1 = row1.map { symKey(it, symbolsPrimaryAlternates[it].orEmpty()) }
+        val r2 = row2.map { symKey(it, symbolsPrimaryAlternates[it].orEmpty()) }
         val r3 = buildList {
             add(
                 KeySpec(
@@ -289,7 +367,7 @@ object KeyboardLayoutBuilder {
                     role = KeyVisualRole.MODIFIER,
                 ),
             )
-            row3.forEach { add(symKey(it)) }
+            row3.forEach { add(symKey(it, symbolsPrimaryAlternates[it].orEmpty())) }
             add(
                 KeySpec(
                     id = "backspace",
@@ -327,8 +405,8 @@ object KeyboardLayoutBuilder {
         val row2 = listOf("£", "¢", "€", "¥", "^", "°", "=", "{", "}", "\\")
         val row3 = listOf("%", "©", "®", "™", "✓", "[", "]")
 
-        val r1 = row1.map { symKey(it) }
-        val r2 = row2.map { symKey(it) }
+        val r1 = row1.map { symKey(it, symbolsSecondaryAlternates[it].orEmpty()) }
+        val r2 = row2.map { symKey(it, symbolsSecondaryAlternates[it].orEmpty()) }
         val r3 = buildList {
             add(
                 KeySpec(
@@ -339,7 +417,7 @@ object KeyboardLayoutBuilder {
                     role = KeyVisualRole.MODIFIER,
                 ),
             )
-            row3.forEach { add(symKey(it)) }
+            row3.forEach { add(symKey(it, symbolsSecondaryAlternates[it].orEmpty())) }
             add(
                 KeySpec(
                     id = "backspace",
@@ -371,13 +449,18 @@ object KeyboardLayoutBuilder {
         language: KeyboardLanguage,
         imeAction: ImeActionType,
     ): KeyboardLayout {
-        fun digit(ch: String) = KeySpec(
-            id = "numpad_$ch",
-            label = ch,
-            action = KeyAction.Character(ch),
-            weight = 1f,
-            role = KeyVisualRole.NUMPAD_DIGIT,
-        )
+        fun digit(ch: String): KeySpec {
+            val alts = digitAlternates[ch].orEmpty()
+            return KeySpec(
+                id = "numpad_$ch",
+                label = ch,
+                secondaryLabel = alts.firstOrNull(),
+                alternates = alts,
+                action = KeyAction.Character(ch),
+                weight = 1f,
+                role = KeyVisualRole.NUMPAD_DIGIT,
+            )
+        }
 
         fun modChar(ch: String, alts: List<String> = emptyList()) = KeySpec(
             id = "numpad_mod_$ch",
@@ -472,7 +555,7 @@ object KeyboardLayoutBuilder {
             FieldContext.NORMAL -> KeySpec(
                 id = "comma",
                 label = ",",
-                alternates = listOf(";", ":", "-", "—"),
+                alternates = listOf("—", "–", ";", ":", "-", "«", "»", "№"),
                 action = KeyAction.Character(","),
                 weight = 0.95f,
                 role = KeyVisualRole.MODIFIER,
@@ -482,7 +565,7 @@ object KeyboardLayoutBuilder {
         val dotAlternates = when (fieldContext) {
             FieldContext.EMAIL -> listOf(".com", ".ru", ".org", ".net", "@")
             FieldContext.URI -> listOf(".com", ".ru", ".org", "https://", "/")
-            FieldContext.NORMAL -> listOf("?", "!", "…", ",", ":", ";", "\"", "(", ")")
+            FieldContext.NORMAL -> listOf("…", "?", "!", ",", ":", ";", "\"", "«", "»")
         }
 
         if (splitMode) {
@@ -602,6 +685,7 @@ object KeyboardLayoutBuilder {
     private fun symKey(ch: String, alternates: List<String> = emptyList()) = KeySpec(
         id = "sym_$ch",
         label = ch,
+        secondaryLabel = alternates.firstOrNull(),
         alternates = alternates,
         action = KeyAction.Character(ch),
         role = KeyVisualRole.LETTER,

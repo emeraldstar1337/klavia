@@ -231,4 +231,120 @@ class KeyboardLayoutBuilderTest {
         val bottomSpaces = split.rows.last().filter { it.action == KeyAction.Space }
         assertEquals("Split bottom row must have two Spacebar halves", 2, bottomSpaces.size)
     }
+
+    @Test
+    fun digitsAcrossNumberRowSymbolsAndNumpadExposeSuperscriptsSubscriptsAndFractions() {
+        val numberRow = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = true,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        ).rows[0].associateBy { it.label }
+
+        val symbolsPrimaryDigits = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.SYMBOLS_PRIMARY,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        ).rows[0].associateBy { it.label }
+
+        val numpadDigits = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.NUMPAD,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.DONE,
+            fieldContext = FieldContext.NORMAL,
+        ).rows.flatten().filter { it.role == KeyVisualRole.NUMPAD_DIGIT }.associateBy { it.label }
+
+        val expectedSuperscripts = mapOf(
+            "0" to "⁰", "1" to "¹", "2" to "²", "3" to "³", "4" to "⁴",
+            "5" to "⁵", "6" to "⁶", "7" to "⁷", "8" to "⁸", "9" to "⁹",
+        )
+        val expectedSubscripts = mapOf(
+            "0" to "₀", "1" to "₁", "2" to "₂", "3" to "₃", "4" to "₄",
+            "5" to "₅", "6" to "₆", "7" to "₇", "8" to "₈", "9" to "₉",
+        )
+
+        for ((name, digitMap) in listOf("numberRow" to numberRow, "symbolsPrimary" to symbolsPrimaryDigits, "numpad" to numpadDigits)) {
+            for (d in "0123456789".map { it.toString() }) {
+                val key = digitMap[d] ?: error("Missing digit $d in $name")
+                val sup = expectedSuperscripts.getValue(d)
+                val sub = expectedSubscripts.getValue(d)
+                assertEquals("$name digit $d secondaryLabel", sup, key.secondaryLabel)
+                assertTrue("$name digit $d missing superscript $sup", sup in key.alternates)
+                assertTrue("$name digit $d missing subscript $sub", sub in key.alternates)
+            }
+            assertTrue("$name '1' missing core fractions", listOf("½", "⅓", "¼", "⅕", "⅙", "⅛", "⅐", "⅑", "⅒").all { it in digitMap.getValue("1").alternates })
+            assertTrue("$name '2' missing ⅔", "⅔" in digitMap.getValue("2").alternates)
+            assertTrue("$name '3' missing ¾ & ⅜", listOf("¾", "⅜").all { it in digitMap.getValue("3").alternates })
+            assertTrue("$name '4' missing ⅘", "⅘" in digitMap.getValue("4").alternates)
+            assertTrue("$name '5' missing ⅚ & ⅝", listOf("⅚", "⅝").all { it in digitMap.getValue("5").alternates })
+            assertTrue("$name '7' missing ⅞", "⅞" in digitMap.getValue("7").alternates)
+            assertTrue("$name '8' missing ∞", "∞" in digitMap.getValue("8").alternates)
+            assertTrue("$name '0' missing °, ∅, ‰", listOf("°", "∅", "‰").all { it in digitMap.getValue("0").alternates })
+        }
+    }
+
+    @Test
+    fun symbolLayersExposeMathLogicArrowsGreekCurrencyAndTypographyAlternates() {
+        val primary = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.SYMBOLS_PRIMARY,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        ).rows.flatten().associateBy { it.label }
+
+        val secondary = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.SYMBOLS_SECONDARY,
+            shiftState = ShiftState.OFF,
+            showNumberRow = false,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        ).rows.flatten().associateBy { it.label }
+
+        assertTrue("±" in primary.getValue("+").alternates)
+        assertTrue("⁺" in primary.getValue("+").alternates)
+        assertTrue("₊" in primary.getValue("+").alternates)
+        assertTrue(listOf("—", "–", "−", "⁻", "₋", "→", "←", "↔").all { it in primary.getValue("-").alternates })
+        assertTrue("⁄" in primary.getValue("/").alternates)
+        assertTrue(listOf("$", "€", "£", "₴", "₸", "₿").all { it in primary.getValue("₽").alternates })
+        assertTrue(listOf("«", "»", "„", "“", "”").all { it in primary.getValue("\"").alternates })
+
+        assertTrue(listOf("≠", "≈", "≡", "≤", "≥", "⁼", "₌").all { it in secondary.getValue("=").alternates })
+        assertTrue(listOf("↑", "↓", "←", "→", "⇒", "⇔", "ⁿ", "ₙ").all { it in secondary.getValue("^").alternates })
+        assertTrue(listOf("∛", "∜", "∫", "∑", "∏", "∂", "∇").all { it in secondary.getValue("√").alternates })
+        assertTrue(listOf("α", "β", "γ", "λ", "μ", "σ", "ω", "Ω").all { it in secondary.getValue("π").alternates })
+        assertTrue(listOf("℃", "℉", "∠", "⊥", "∥", "⌀").all { it in secondary.getValue("°").alternates })
+        assertTrue(listOf("✔", "✗", "★", "☆", "♥").all { it in secondary.getValue("✓").alternates })
+    }
+
+    @Test
+    fun russianTopRowKeepsYoHintWhenNumberRowIsVisible() {
+        val layout = KeyboardLayoutBuilder.build(
+            language = KeyboardLanguage.RU,
+            layer = KeyboardLayer.LETTERS,
+            shiftState = ShiftState.OFF,
+            showNumberRow = true,
+            imeAction = ImeActionType.ENTER,
+            fieldContext = FieldContext.NORMAL,
+        )
+
+        val topLetterRow = layout.rows[1]
+        val keyE = topLetterRow.first { it.label == "е" }
+        assertEquals("ё", keyE.secondaryLabel)
+        assertEquals("ё", keyE.alternates.first())
+
+        // Digits already appear in row 0, so non-diacritic top-row letters should not clutter hints with ¹/1
+        val keyYi = topLetterRow.first { it.label == "й" }
+        assertEquals(null, keyYi.secondaryLabel)
+        assertTrue("½" in keyYi.alternates)
+    }
 }

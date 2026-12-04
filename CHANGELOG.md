@@ -2,6 +2,13 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.1] - 2026-12-04
+
+### Added
+- **Expanded long-press symbols everywhere:** Holding digits `0–9` (on the Number Row, `?123`, and Numpad) now inserts superscripts (`⁰¹²³⁴⁵⁶⁷⁸⁹`), subscripts (`₀₁₂₃₄₅₆₇₈₉`), Unicode fractions (`½ ⅓ ⅔ ¼ ¾ ⅕ ⅖ ⅗ ⅘ ⅙ ⅚ ⅐ ⅛ ⅜ ⅝ ⅞ ⅑ ⅒`), `∞`, `°`, `∅`, `‰`, `‱`, and `№`.
+- **Rich math, logic, arrows, Greek, currency & typography alternates:** Expanded `?123`, `=\<`, and letter/punctuation long-press menus with `± ∓ ≠ ≈ ≡ ≤ ≥ ∛ ∜ ∫ ∑ ∏ ∂ ∇ ∀ ∃ ∈ ∉ ⊂ ⊆`, superscript/subscript operators (`⁺ ₊ ⁻ ₋ ⁼ ₌ ⁽ ₍ ⁾ ₎ ⁿ ₙ`), fraction slash (`⁄`), arrows (`← → ↑ ↓ ↔ ↕ ⇒ ⇔`), Greek letters (`α β γ θ λ μ σ φ ω Ω Σ Π Φ Ψ Δ`), currencies (`₽ $ € £ ₴ ₸ ¥ ₿ ₺ ₩ ₹`), temperatures/geometry (`℃ ℉ ∠ ⊥ ∥ ⌀`), checkmarks/shapes (`✓ ✔ ✗ ✘ ★ ☆ ♥ ♦ ♠ ♣`), and typography (`— – « » „ “ ” … № § ¶ ′ ″`).
+- **Adaptive 2-row long-press popup grid:** Keys with 8+ alternates open a compact 2-row floating selector with smooth 2D thumb tracking, edge-aware horizontal direction, and auto-widening cells for multi-character domain shortcuts.
+
 ## [1.0.0] - 2026-12-04
 
 First stable public release of **Klavia** — an open-source (Apache-2.0), 100% offline Material 3 Expressive Android keyboard.

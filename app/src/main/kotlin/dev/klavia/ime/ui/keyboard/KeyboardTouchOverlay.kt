@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -45,6 +46,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.klavia.core.model.KeyAction
 import dev.klavia.core.model.KeyCornerStyle
@@ -145,10 +147,30 @@ private data class LongPressPopupState(
     val anchorKey: KeySpec,
     val anchorRect: Rect,
     val options: List<String>,
+    val columns: Int,
+    val rows: Int,
+    val reverseHorizontal: Boolean,
     val selectedIndex: Int,
+    val cellWidthDp: Float,
+    val cellHeightDp: Float,
     val stripLeftPx: Float,
+    val stripTopPx: Float,
     val stripWidthPx: Float,
+    val stripHeightPx: Float,
 )
+
+private fun popupOptionIndexAt(
+    lp: LongPressPopupState,
+    visualRow: Int,
+    visualCol: Int,
+): Int {
+    // Bottom row (closest to the held key) carries primary options 0 until columns;
+    // top row carries secondary options columns until options.size.
+    val logicalRow = (lp.rows - 1) - visualRow
+    val logicalCol = if (lp.reverseHorizontal) (lp.columns - 1 - visualCol) else visualCol
+    val idx = logicalRow * lp.columns + logicalCol
+    return if (idx in lp.options.indices) idx else -1
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -221,8 +243,11 @@ fun KeyboardGridWithGestures(
     val maxGapPx = with(density) { 16.dp.toPx() }
     val cursorStepPx = with(density) { 14.dp.toPx() }
     val backspaceStepPx = with(density) { 36.dp.toPx() }
-    val popupItemWidthPx = with(density) { 44.dp.toPx() }
-    val popupPadPx = with(density) { 12.dp.toPx() }
+    val popupPadHPx = with(density) { 6.dp.toPx() }
+    val popupPadVPx = with(density) { 4.dp.toPx() }
+    val popupGapPx = with(density) { 2.dp.toPx() }
+    val popupMinTopPx = -with(density) { 56.dp.toPx() }
+    val popupAboveGapPx = with(density) { 6.dp.toPx() }
 
     fun toNormalizedGlidePoint(pos: Offset): GlidePoint {
         val range = hitBoxRegistry.letterBoundsVerticalRange()
@@ -356,19 +381,54 @@ fun KeyboardGridWithGestures(
                                                                 activeLetterPopup = null
                                                                 latestOnHapticTick(true)
                                                                 val opts = liveHit.key.alternates
-                                                                val stripW = popupItemWidthPx * opts.size + popupPadPx
-                                                                val stripLeft = (liveHit.rect.center.x - stripW / 2f)
+                                                                val availW = (gridSize.width - with(density) { 8.dp.toPx() })
+                                                                    .coerceAtLeast(with(density) { 180.dp.toPx() })
+                                                                val maxOptLen = opts.maxOfOrNull { it.length } ?: 1
+                                                                val prefCellWDp = when {
+                                                                    maxOptLen > 2 -> (maxOptLen * 8.5f + 14f).coerceIn(48f, 84f)
+                                                                    opts.size <= 6 -> 42f
+                                                                    else -> 38f
+                                                                }
+                                                                val prefCellWPx = with(density) { prefCellWDp.dp.toPx() }
+                                                                val singleRowW = opts.size * prefCellWPx +
+                                                                    (opts.size - 1) * popupGapPx +
+                                                                    popupPadHPx * 2f
+                                                                val useTwoRows = opts.size > 7 || singleRowW > availW
+                                                                val rowsCount = if (useTwoRows) 2 else 1
+                                                                val colsCount = if (useTwoRows) (opts.size + 1) / 2 else opts.size
+                                                                val cellHDp = if (useTwoRows) 36f else 40f
+                                                                val cellHPx = with(density) { cellHDp.dp.toPx() }
+                                                                val maxCellWPx = ((availW - popupPadHPx * 2f - (colsCount - 1) * popupGapPx) / colsCount)
+                                                                    .coerceAtLeast(with(density) { 32.dp.toPx() })
+                                                                val targetCellWPx = with(density) { maxOf(42f, prefCellWDp).dp.toPx() }
+                                                                val cellWPx = minOf(targetCellWPx, maxCellWPx)
+                                                                val cellWDp = cellWPx / density.density
+                                                                val stripW = colsCount * cellWPx + (colsCount - 1) * popupGapPx + popupPadHPx * 2f
+                                                                val stripH = rowsCount * cellHPx + (rowsCount - 1) * popupGapPx + popupPadVPx * 2f
+                                                                val reverseH = liveHit.rect.center.x > gridSize.width * 0.65f
+                                                                val desiredLeft = if (reverseH) {
+                                                                    liveHit.rect.center.x - (stripW - popupPadHPx - cellWPx / 2f)
+                                                                } else {
+                                                                    liveHit.rect.center.x - popupPadHPx - cellWPx / 2f
+                                                                }
+                                                                val stripLeft = desiredLeft
                                                                     .coerceIn(4f, (gridSize.width - stripW - 4f).coerceAtLeast(4f))
-                                                                val initialIdx = (((pos.x - stripLeft) / stripW) * opts.size)
-                                                                    .toInt()
-                                                                    .coerceIn(0, opts.lastIndex)
+                                                                val stripTop = (liveHit.rect.top - stripH - popupAboveGapPx)
+                                                                    .coerceAtLeast(popupMinTopPx)
                                                                 longPressPopup = LongPressPopupState(
                                                                     anchorKey = liveHit.key,
                                                                     anchorRect = liveHit.rect,
                                                                     options = opts,
-                                                                    selectedIndex = initialIdx,
+                                                                    columns = colsCount,
+                                                                    rows = rowsCount,
+                                                                    reverseHorizontal = reverseH,
+                                                                    selectedIndex = 0,
+                                                                    cellWidthDp = cellWDp,
+                                                                    cellHeightDp = cellHDp,
                                                                     stripLeftPx = stripLeft,
+                                                                    stripTopPx = stripTop,
                                                                     stripWidthPx = stripW,
+                                                                    stripHeightPx = stripH,
                                                                 )
                                                             }
                                                         }
@@ -423,8 +483,23 @@ fun KeyboardGridWithGestures(
                                             GestureMode.LONG_PRESS_POPUP -> {
                                                 val lp = longPressPopup
                                                 if (lp != null && lp.options.isNotEmpty()) {
-                                                    val frac = ((pos.x - lp.stripLeftPx) / lp.stripWidthPx.coerceAtLeast(1f))
-                                                    val nextIdx = (frac * lp.options.size).toInt().coerceIn(0, lp.options.lastIndex)
+                                                    val innerW = (lp.stripWidthPx - popupPadHPx * 2f).coerceAtLeast(1f)
+                                                    val fracX = ((pos.x - lp.stripLeftPx - popupPadHPx) / innerW)
+                                                    val visualCol = (fracX * lp.columns).toInt().coerceIn(0, lp.columns - 1)
+                                                    val visualRow = if (lp.rows == 1) {
+                                                        0
+                                                    } else {
+                                                        if (pos.y < lp.stripTopPx + lp.stripHeightPx * 0.52f) 0 else 1
+                                                    }
+                                                    val rawIdx = popupOptionIndexAt(lp, visualRow, visualCol)
+                                                    val nextIdx = if (rawIdx >= 0) {
+                                                        rawIdx
+                                                    } else {
+                                                        // Clamp onto nearest valid slot in that row if top row has fewer items
+                                                        val logicalRow = (lp.rows - 1) - visualRow
+                                                        (logicalRow * lp.columns).coerceIn(0, lp.options.lastIndex)
+                                                            .let { rowStart -> minOf(lp.options.lastIndex, rowStart + lp.columns - 1) }
+                                                    }
                                                     if (nextIdx != lp.selectedIndex) {
                                                         longPressPopup = lp.copy(selectedIndex = nextIdx)
                                                         latestOnHapticTick(false)
@@ -608,12 +683,9 @@ fun KeyboardGridWithGestures(
             }
         }
 
-        // Pure-Compose long-press alternates pill strip overlay (zero BadTokenException risk!)
+        // Pure-Compose adaptive 1-or-2-row long-press alternates overlay (zero BadTokenException risk!)
         val lp = longPressPopup
         if (lp != null) {
-            val stripH = with(density) { 48.dp.toPx() }
-            val offsetY = (lp.anchorRect.top - stripH - with(density) { 8.dp.toPx() })
-
             Surface(
                 shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
                 color = colors.surfaceContainerHigh,
@@ -623,37 +695,54 @@ fun KeyboardGridWithGestures(
                     .zIndex(14f)
                     .graphicsLayer {
                         translationX = lp.stripLeftPx
-                        translationY = offsetY
-                    }
-                    .height(48.dp),
+                        translationY = lp.stripTopPx
+                    },
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    lp.options.forEachIndexed { idx, opt ->
-                        val selected = idx == lp.selectedIndex
-                        Box(
-                            modifier = Modifier
-                                .widthIn(min = 40.dp)
-                                .height(40.dp)
-                                .background(
-                                    color = if (selected) colors.primary else colors.surfaceContainerHigh,
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center,
+                    for (visualRow in 0 until lp.rows) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = opt,
-                                style = if (selected) {
-                                    MaterialTheme.typography.titleMediumEmphasized
+                            for (visualCol in 0 until lp.columns) {
+                                val idx = popupOptionIndexAt(lp, visualRow, visualCol)
+                                if (idx < 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(lp.cellWidthDp.dp)
+                                            .height(lp.cellHeightDp.dp),
+                                    )
                                 } else {
-                                    MaterialTheme.typography.titleMedium
-                                },
-                                color = if (selected) colors.onPrimary else colors.onSurface,
-                            )
+                                    val opt = lp.options[idx]
+                                    val selected = idx == lp.selectedIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .width(lp.cellWidthDp.dp)
+                                            .height(lp.cellHeightDp.dp)
+                                            .background(
+                                                color = if (selected) colors.primary else colors.surfaceContainerHigh,
+                                                shape = RoundedCornerShape(12.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = opt,
+                                            fontSize = if (opt.length > 2) 12.sp else 18.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = if (selected) {
+                                                MaterialTheme.typography.titleMediumEmphasized
+                                            } else {
+                                                MaterialTheme.typography.titleMedium
+                                            },
+                                            color = if (selected) colors.onPrimary else colors.onSurface,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
