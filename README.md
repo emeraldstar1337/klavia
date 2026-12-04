@@ -14,7 +14,7 @@ An open-source, 100% offline Android keyboard built with Jetpack Compose and Mat
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-1F4E4B?style=flat-square)](app/build.gradle.kts)
 [![Network Permissions](https://img.shields.io/badge/INTERNET%20permission-None-2E7D5B?style=flat-square)](app/src/main/AndroidManifest.xml)
 
-[Download APK (v1.0.0)](https://github.com/emeraldstar1337/klavia/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
+[Download APK (v1.0.2)](https://github.com/emeraldstar1337/klavia/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
 
 </div>
 
@@ -38,18 +38,18 @@ Password fields and sign-in fields switch the keyboard into Incognito mode autom
 
 ## Features
 
-| Area | What ships in Klavia 1.0.0 |
+| Area | What ships in Klavia 1.0.2 |
 | --- | --- |
 | Design and themes | Material 3 Expressive (`material3:1.5.0`) with `MotionScheme.expressive()` springs, Google Sans typography, Dynamic Color on Android 12+, four built-in palettes (Sage, Terracotta, Violet, Ocean), custom accent color editor (swatches and Hue slider), pure `#000000` AMOLED dark mode, three key corner styles (28 dp capsules, 16 dp rounded, 10 dp compact), and a Material You monochrome launcher icon. |
 | Typing and prediction | Pure-Kotlin spatial T9 engine with 74,967 Russian words, 59,979 English words, and 40,000+ CSR-indexed bigrams per language; 2D touch-coordinate proximity scoring, bigram context seeding, missed-space splitting (`приветкак` -> `привет как`, `howare` -> `how are`), slang and laughter protection, session-only reject memory, and SHARK² glide typing. |
 | Suggestion bar tools | Inline math evaluation for expressions like `50*50`, `200-15%`, and `(12+8)*3`; 1-tap clipboard paste chip for freshly copied text; Android 11+ inline autofill for Bitwarden, KeePassDX, Google Password Manager, and SMS OTP; independent toggles for primary suggestion expansion, highlight state, and custom highlight color. |
 | Layouts and languages | Built-in Russian (ЙЦУКЕН), English (QWERTY), Ukrainian (ЙЦУКЕН), German (QWERTZ), French (AZERTY), and Spanish (QWERTY) layouts; 3x4 numpad and phone grids; contextual email and URI keys; offline local dictionary import via Android Storage Access Framework (`.kdict`, AOSP/HeliBoard `.combined`, and `.txt`). |
-| Ergonomics and gestures | Left or right one-handed mode with a side dock to flip sides or expand back to full width; automatic (`>= 600 dp`) and manual split layout with dual spacebars; spacebar horizontal cursor swipe; Backspace swipe to delete whole words; long-press alternates with subtle top-dome hints (`ё` on `е`, `ъ` on `ь`, digits `1` to `0`). |
+| Ergonomics and gestures | Left or right one-handed mode with a side dock to flip sides or expand back to full width; automatic (`>= 600 dp`) and manual split layout with dual spacebars; spacebar horizontal cursor swipe; Backspace swipe to delete whole words; adaptive 1-or-2-row long-press menus with superscripts (`⁰–⁹`), subscripts (`₀–₉`), Unicode fractions (`½`, `⅓`, `¾`, `⅛`), math/logic operators, arrows, Greek letters, currencies, and typography. |
 | Emoji and clipboard | All 1,721 official Unicode 18.0 emojis rendered in Google's Android 17 Noto 3D style on Android 8+ from a memory-mapped WebP asset pack (`noto3d.kemo`); two-tab emoji picker (Recents and All); local clipboard history with pinning and retention controls. |
 
 ## Installation
 
-1. Download `Klavia-1.0.0.apk` from the [latest GitHub release](https://github.com/emeraldstar1337/klavia/releases/latest) and install it on Android 8.0 (API 26) or newer.
+1. Download `Klavia-1.0.2.apk` from the [latest GitHub release](https://github.com/emeraldstar1337/klavia/releases/latest) and install it on Android 8.0 (API 26) or newer.
 2. Open **Klavia** from your app drawer.
 3. Tap the system input settings button and turn on **Klavia**.
 4. Switch your active keyboard to **Klavia** using the input method picker.
