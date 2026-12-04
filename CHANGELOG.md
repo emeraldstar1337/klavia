@@ -2,6 +2,11 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.2] - 2026-12-04
+
+### Fixed
+- Removed redundant superscript hints (`¹–⁰`) from digit keys on the Number Row, `?123`, and Numpad while keeping all superscripts, subscripts, and Unicode fractions on long-press.
+
 ## [1.0.1] - 2026-12-04
 
 ### Added
