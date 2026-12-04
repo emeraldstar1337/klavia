@@ -1,8 +1,10 @@
 package dev.klavia.ime.ui.keyboard
 
 import android.os.Build
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.inline.InlineContentView
@@ -60,6 +62,7 @@ import dev.klavia.core.model.OneHandedMode
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.ime.R
 import dev.klavia.ime.ime.ClipboardSuggestion
+import dev.klavia.ime.ime.InlineAutofillState
 import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
 import dev.klavia.ime.ui.theme.KlaviaGoogleSans
@@ -83,7 +86,7 @@ fun KlaviaTopBar(
     inlineMath: InlineMathMatch?,
     clipboardSuggestion: ClipboardSuggestion?,
     isComposing: Boolean,
-    inlineAutofillViews: List<View>,
+    inlineAutofillState: InlineAutofillState,
     showSuggestionsEnabled: Boolean,
     expandPrimarySuggestion: Boolean,
     highlightPrimarySuggestion: Boolean,
@@ -109,7 +112,7 @@ fun KlaviaTopBar(
     val centerMode = when {
         masterMenuOpen -> CenterStripMode.MASTER_MENU
         inlineMath != null && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_MATH
-        inlineAutofillViews.isNotEmpty() && !isComposing && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_AUTOFILL
+        !inlineAutofillState.isEmpty && !isComposing && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_AUTOFILL
         clipboardSuggestion != null && !isComposing && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.CLIPBOARD_CHIP
         else -> CenterStripMode.SUGGESTIONS
     }
@@ -162,7 +165,7 @@ fun KlaviaTopBar(
             // InlineContentView chips (Bitwarden, KeePassDX, Google Password Manager) are never
             // hidden or torn down by a Compose alpha graphicsLayer.
             if (centerMode == CenterStripMode.INLINE_AUTOFILL) {
-                InlineAutofillStrip(views = inlineAutofillViews)
+                InlineAutofillStrip(state = inlineAutofillState)
             } else {
                 AnimatedContent(
                     targetState = centerMode,
@@ -525,53 +528,94 @@ private fun SuggestionPillChip(
 
 @Composable
 private fun InlineAutofillStrip(
-    views: List<View>,
+    state: InlineAutofillState,
 ) {
-    AndroidView(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(),
-        factory = { ctx ->
-            HorizontalScrollView(ctx).apply {
-                isHorizontalScrollBarEnabled = false
-                isFillViewport = true
-                overScrollMode = View.OVER_SCROLL_NEVER
-                addView(
+            .height(36.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Fixed pinned autofill chips (e.g., Bitwarden vault shield button) stay always visible and tappable
+        if (state.pinnedViews.isNotEmpty()) {
+            AndroidView(
+                modifier = Modifier.height(36.dp),
+                factory = { ctx ->
                     LinearLayout(ctx).apply {
                         orientation = LinearLayout.HORIZONTAL
-                        gravity = android.view.Gravity.CENTER_VERTICAL
-                    },
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    ),
-                )
-            }
-        },
-        update = { scroll ->
-            val container = scroll.getChildAt(0) as LinearLayout
-            // Avoid detaching/re-attaching live InlineContentViews on Compose recompositions,
-            // as detaching tears down their remote SurfaceControlViewHost surface.
-            val unchanged = container.childCount == views.size &&
-                (0 until container.childCount).all { idx -> container.getChildAt(idx) === views[idx] }
-            if (unchanged) return@AndroidView
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                },
+                update = { container ->
+                    syncInlineChildren(container, state.pinnedViews, trailingGap = false)
+                },
+            )
+        }
 
-            container.removeAllViews()
-            val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
-            for (child in views) {
-                (child.parent as? ViewGroup)?.removeView(child)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && child is InlineContentView) {
-                    child.setZOrderedOnTop(true)
-                }
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginEnd = gapPx }
-                container.addView(child, lp)
-            }
-            scroll.requestLayout()
-        },
-    )
+        // Scrollable credential / suggestion chips cleanly vertically centered
+        if (state.regularViews.isNotEmpty()) {
+            AndroidView(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp),
+                factory = { ctx ->
+                    HorizontalScrollView(ctx).apply {
+                        isHorizontalScrollBarEnabled = false
+                        isFillViewport = true
+                        overScrollMode = View.OVER_SCROLL_NEVER
+                        addView(
+                            LinearLayout(ctx).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                            },
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER_VERTICAL,
+                            ),
+                        )
+                    }
+                },
+                update = { scroll ->
+                    val container = scroll.getChildAt(0) as LinearLayout
+                    if (syncInlineChildren(container, state.regularViews, trailingGap = true)) {
+                        scroll.requestLayout()
+                    }
+                },
+            )
+        }
+    }
+}
+
+private fun syncInlineChildren(
+    container: LinearLayout,
+    views: List<View>,
+    trailingGap: Boolean,
+): Boolean {
+    // Avoid detaching/re-attaching live InlineContentViews on Compose recompositions,
+    // as detaching tears down their remote SurfaceControlViewHost surface.
+    val unchanged = container.childCount == views.size &&
+        (0 until container.childCount).all { idx -> container.getChildAt(idx) === views[idx] }
+    if (unchanged) return false
+
+    container.removeAllViews()
+    val gapPx = (6 * container.resources.displayMetrics.density).toInt()
+    views.forEachIndexed { idx, child ->
+        (child.parent as? ViewGroup)?.removeView(child)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && child is InlineContentView) {
+            child.setZOrderedOnTop(true)
+        }
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            marginEnd = if (idx < views.lastIndex || trailingGap) gapPx else 0
+        }
+        container.addView(child, lp)
+    }
+    return true
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

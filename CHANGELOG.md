@@ -2,6 +2,17 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.0] - 2026-12-04
+
+First stable public release of **Klavia** — an open-source (Apache-2.0), 100% offline Material 3 Expressive Android keyboard.
+
+### Highlights
+- **Zero network permissions:** `android.permission.INTERNET` is absent from the manifest and verified in CI on every build.
+- **Bitwarden & Android 11+ Inline Autofill polish:** Supplies 6 explicit presentation specs so password managers return both matching logins and the vault picker button, pins `isPinned` vault chips in a dedicated fixed slot, bounds chip widths cleanly to the center strip (preventing flat edge clipping), aligns chips vertically, and adds clean title/subtitle spacing.
+- **Clipboard paste chip in suggestion bar:** Freshly copied text surfaces automatically as a 1-tap pill with dismiss button and masked `••••••••` preview for sensitive clips.
+- **Offline Spatial T9 & SHARK² Glide Typing:** 75k RU + 60k EN words and 40k+ CSR bigrams per language, 2D touch-coordinate proximity scoring, bigram context seeding, missed-space splitting, slang protection, inline math suggestions (`50*50`), and reliable suggestions across Google Search, Gemini, and Chrome address bars.
+- **Expressive customization & ergonomics:** Custom accent theme editor, Dynamic Color, pure AMOLED black, selectable key corner shapes, configurable primary suggestion expand/highlight/color, one-handed mode (with hand-holding-phone icon), split layout for wide screens, 6 layouts (RU, EN, UK, DE, FR, ES) + offline SAF dictionary import, Android 17 Noto 3D Emoji pack (1,721 emojis on API 26+), and M3 Expressive adaptive & Material You monochrome launcher icon.
+
 ## [2.0.0-alpha02] - 2026-12-04
 
 ### Added

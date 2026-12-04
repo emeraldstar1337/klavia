@@ -205,7 +205,7 @@ private fun KlaviaSettingsScreen(
                 },
                 subtitle = {
                     Text(
-                        text = "Material 3 Expressive · v2 · 100% оффлайн",
+                        text = "Material 3 Expressive · v${dev.klavia.ime.BuildConfig.VERSION_NAME} · 100% оффлайн",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 },

@@ -1,0 +1,4 @@
+Klavia 1.0.0 — first stable 100% offline Material 3 Expressive release:
+- Polished Bitwarden & Android 11+ inline autofill (6 presentation specs for vault picker + credentials, dedicated pinned slot, crisp rounded chip sizing & vertical alignment).
+- 1-tap clipboard paste chip in the suggestion bar, search/Gemini/Chrome T9 fixes, M3 Expressive launcher & Material You monochrome icon, and hand-holding-phone one-handed icon.
+- Spatial T9, SHARK² glide typing, inline math, 1,721 Android 17 Noto 3D emojis, custom theme/AMOLED editor, one-handed & split layouts, and 6 languages with offline dictionary import.

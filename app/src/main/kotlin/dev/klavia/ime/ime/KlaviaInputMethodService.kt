@@ -159,7 +159,7 @@ class KlaviaInputMethodService :
             setContent {
                 val uiState by controller.uiState.collectAsState()
                 val settings by prefsRepository.settings.collectAsState()
-                val inlineViews by inlineAutofillHandler.inlineViews.collectAsState()
+                val inlineAutofillState by inlineAutofillHandler.inlineState.collectAsState()
                 val clipboardSuggestion by clipboardMonitor.freshSuggestion.collectAsState()
                 val clipboardItems by clipboardItemsFlow.collectAsState()
                 val recentEmojis by recentEmojisFlow.collectAsState()
@@ -168,7 +168,7 @@ class KlaviaInputMethodService :
                 KlaviaKeyboardRoot(
                     uiState = uiState,
                     settings = settings,
-                    inlineAutofillViews = inlineViews,
+                    inlineAutofillState = inlineAutofillState,
                     clipboardSuggestion = clipboardSuggestion,
                     clipboardItems = clipboardItems,
                     recentEmojis = recentEmojis,
