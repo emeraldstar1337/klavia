@@ -1,0 +1,5 @@
+- Freshly copied clipboard items now appear as a 1-tap paste chip in the suggestion bar (with masked preview for sensitive clips).
+- Fixed suggestions disappearing in Google Search, Gemini, and Chrome search/address bars.
+- Fixed Bitwarden and Android 11+ inline autofill chips not appearing in login/password fields.
+- Redesigned app launcher icon in Material 3 Expressive style with a dedicated Material You monochrome silhouette.
+- Updated One-Handed mode icon to a custom hand-holding-phone vector.

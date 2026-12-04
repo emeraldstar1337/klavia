@@ -160,6 +160,7 @@ class KlaviaInputMethodService :
                 val uiState by controller.uiState.collectAsState()
                 val settings by prefsRepository.settings.collectAsState()
                 val inlineViews by inlineAutofillHandler.inlineViews.collectAsState()
+                val clipboardSuggestion by clipboardMonitor.freshSuggestion.collectAsState()
                 val clipboardItems by clipboardItemsFlow.collectAsState()
                 val recentEmojis by recentEmojisFlow.collectAsState()
                 val isUnlocked by storageGateway.isUnlocked.collectAsState()
@@ -168,27 +169,32 @@ class KlaviaInputMethodService :
                     uiState = uiState,
                     settings = settings,
                     inlineAutofillViews = inlineViews,
+                    clipboardSuggestion = clipboardSuggestion,
                     clipboardItems = clipboardItems,
                     recentEmojis = recentEmojis,
                     emojiPack = emojiPack,
                     isDirectBootLocked = !isUnlocked,
                     onKeyTap = { action, touchPoint ->
-                        inlineAutofillHandler.clear()
                         controller.onKeyTap(action, touchPoint = touchPoint)
                     },
                     onLongPressAlternate = { alt ->
-                        inlineAutofillHandler.clear()
                         controller.onLongPressAlternate(alt)
                     },
                     onGlobeLongPress = { showSystemImePicker() },
                     onGlideComplete = { pts, geo ->
-                        inlineAutofillHandler.clear()
                         controller.onGlideComplete(pts, geo)
                     },
                     onSpacebarCursorMove = { steps -> controller.onSpacebarCursorMove(steps) },
                     onBackspaceSwipeDeleteWord = { controller.onBackspaceSwipeDeleteWord() },
                     onSuggestionTap = { candidate -> controller.onSuggestionTap(candidate) },
                     onInlineMathTap = { replace -> controller.onInlineMathTap(replace) },
+                    onClipboardSuggestionPaste = { text ->
+                        controller.onCommitDirectText(text)
+                        clipboardMonitor.dismissSuggestion()
+                    },
+                    onClipboardSuggestionDismiss = {
+                        clipboardMonitor.dismissSuggestion()
+                    },
                     onToggleMasterMenu = { controller.onToggleMasterMenu() },
                     onOpenPanel = { panel ->
                         controller.onSetActivePanel(panel)
@@ -214,6 +220,7 @@ class KlaviaInputMethodService :
                     },
                     onClipboardPaste = { text ->
                         controller.onCommitDirectText(text)
+                        clipboardMonitor.dismissIfMatches(text)
                         controller.onSetActivePanel(ActivePanel.KEYBOARD)
                     },
                     onClipboardTogglePin = { id ->
@@ -260,7 +267,9 @@ class KlaviaInputMethodService :
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        inlineAutofillHandler.clear()
+        if (!restarting) {
+            inlineAutofillHandler.clear()
+        }
         val info = attribute ?: return
         val hintPieces = listOfNotNull(
             info.hintText?.toString(),
@@ -302,6 +311,7 @@ class KlaviaInputMethodService :
             decor.setViewTreeViewModelStoreOwner(this)
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
+        clipboardMonitor.checkOnInputFocus()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -326,10 +336,13 @@ class KlaviaInputMethodService :
                 (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
         return inlineAutofillHandler.createRequest(
+            uiExtras = uiExtras,
             palette = settings.palette,
             useDynamicColor = settings.useDynamicColor,
             darkTheme = darkTheme,
             incognito = controller.uiState.value.policy.useIncognitoTheme,
+            amoledBlack = settings.amoledBlack,
+            customAccentArgb = settings.customAccentArgb,
         )
     }
 

@@ -52,6 +52,7 @@ import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.engine.dict.TypedTouchPoint
 import dev.klavia.engine.geometry.LayoutGeometry
 import dev.klavia.ime.data.ClipboardItemModel
+import dev.klavia.ime.ime.ClipboardSuggestion
 import dev.klavia.ime.ime.KeyboardUiState
 import dev.klavia.ime.ui.panels.ClipboardPanel
 import dev.klavia.ime.ui.panels.EmojiPanel
@@ -67,6 +68,7 @@ fun KlaviaKeyboardRoot(
     uiState: KeyboardUiState,
     settings: KlaviaSettings,
     inlineAutofillViews: List<View>,
+    clipboardSuggestion: ClipboardSuggestion?,
     clipboardItems: List<ClipboardItemModel>,
     recentEmojis: List<String>,
     emojiPack: Noto3dEmojiPack?,
@@ -79,6 +81,8 @@ fun KlaviaKeyboardRoot(
     onBackspaceSwipeDeleteWord: () -> Unit,
     onSuggestionTap: (SuggestionCandidate) -> Unit,
     onInlineMathTap: (replaceExpression: Boolean) -> Unit,
+    onClipboardSuggestionPaste: (String) -> Unit,
+    onClipboardSuggestionDismiss: () -> Unit,
     onToggleMasterMenu: () -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onToggleIncognito: () -> Unit,
@@ -138,6 +142,7 @@ fun KlaviaKeyboardRoot(
                 KlaviaTopBar(
                     suggestions = uiState.suggestions,
                     inlineMath = uiState.inlineMath,
+                    clipboardSuggestion = clipboardSuggestion,
                     isComposing = uiState.composingWord.isNotEmpty(),
                     inlineAutofillViews = inlineAutofillViews,
                     showSuggestionsEnabled = settings.showSuggestions && uiState.policy.allowSuggestions,
@@ -150,6 +155,8 @@ fun KlaviaKeyboardRoot(
                     oneHandedMode = settings.oneHandedMode,
                     onSuggestionTap = onSuggestionTap,
                     onInlineMathTap = onInlineMathTap,
+                    onClipboardSuggestionPaste = onClipboardSuggestionPaste,
+                    onClipboardSuggestionDismiss = onClipboardSuggestionDismiss,
                     onToggleMasterMenu = onToggleMasterMenu,
                     onOpenPanel = onOpenPanel,
                     onToggleIncognito = onToggleIncognito,

@@ -1,9 +1,11 @@
 package dev.klavia.ime.ui.keyboard
 
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.inline.InlineContentView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -22,16 +24,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
@@ -44,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
@@ -58,6 +59,7 @@ import dev.klavia.core.model.ActivePanel
 import dev.klavia.core.model.OneHandedMode
 import dev.klavia.engine.dict.SuggestionCandidate
 import dev.klavia.ime.R
+import dev.klavia.ime.ime.ClipboardSuggestion
 import dev.klavia.ime.ui.theme.KlaviaColorSchemes
 import dev.klavia.ime.ui.theme.KlaviaDirectionBTokens
 import dev.klavia.ime.ui.theme.KlaviaGoogleSans
@@ -66,18 +68,20 @@ private enum class CenterStripMode {
     MASTER_MENU,
     INLINE_MATH,
     INLINE_AUTOFILL,
+    CLIPBOARD_CHIP,
     SUGGESTIONS,
 }
 
 /**
  * Strictly follows reference TopBar layout:
- * [ Master Grid / Incognito Hat+Glasses ] [ Suggestions / Inline Math / Autofill / Master Menu ] [ Clipboard ] [ Emoji ]
+ * [ Master Grid / Incognito Hat+Glasses ] [ Suggestions / Clipboard Chip / Inline Math / Autofill / Master Menu ] [ Clipboard ] [ Emoji ]
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun KlaviaTopBar(
     suggestions: List<SuggestionCandidate>,
     inlineMath: InlineMathMatch?,
+    clipboardSuggestion: ClipboardSuggestion?,
     isComposing: Boolean,
     inlineAutofillViews: List<View>,
     showSuggestionsEnabled: Boolean,
@@ -90,6 +94,8 @@ fun KlaviaTopBar(
     oneHandedMode: OneHandedMode,
     onSuggestionTap: (SuggestionCandidate) -> Unit,
     onInlineMathTap: (replaceExpression: Boolean) -> Unit,
+    onClipboardSuggestionPaste: (String) -> Unit,
+    onClipboardSuggestionDismiss: () -> Unit,
     onToggleMasterMenu: () -> Unit,
     onOpenPanel: (ActivePanel) -> Unit,
     onToggleIncognito: () -> Unit,
@@ -103,7 +109,8 @@ fun KlaviaTopBar(
     val centerMode = when {
         masterMenuOpen -> CenterStripMode.MASTER_MENU
         inlineMath != null && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_MATH
-        inlineAutofillViews.isNotEmpty() && !isComposing -> CenterStripMode.INLINE_AUTOFILL
+        inlineAutofillViews.isNotEmpty() && !isComposing && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.INLINE_AUTOFILL
+        clipboardSuggestion != null && !isComposing && activePanel == ActivePanel.KEYBOARD -> CenterStripMode.CLIPBOARD_CHIP
         else -> CenterStripMode.SUGGESTIONS
     }
 
@@ -144,113 +151,132 @@ fun KlaviaTopBar(
             )
         }
 
-        // Center: Suggestions / Inline Math / Inline Autofill / Expanded Master Menu
+        // Center: Suggestions / Clipboard Chip / Inline Math / Inline Autofill / Expanded Master Menu
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
             contentAlignment = Alignment.Center,
         ) {
-            AnimatedContent(
-                targetState = centerMode,
-                transitionSpec = {
-                    fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
-                },
-                label = "topBarCenter",
-            ) { mode ->
-                when (mode) {
-                    CenterStripMode.MASTER_MENU -> {
-                        MasterMenuStrip(
-                            isIncognito = isIncognito,
-                            oneHandedActive = oneHandedMode != OneHandedMode.OFF,
-                            onToggleIncognito = onToggleIncognito,
-                            onToggleOneHanded = onToggleOneHanded,
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
-                    CenterStripMode.INLINE_MATH -> {
-                        val math = inlineMath
-                        if (math != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (math.endsWithEquals) {
-                                    SuggestionPillChip(
-                                        word = math.result,
-                                        isPrimary = true,
-                                        primaryBg = primaryBg,
-                                        primaryFg = primaryFg,
-                                        onClick = { onInlineMathTap(false) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                } else {
-                                    SuggestionPillChip(
-                                        word = math.result,
-                                        isPrimary = true,
-                                        primaryBg = primaryBg,
-                                        primaryFg = primaryFg,
-                                        onClick = { onInlineMathTap(true) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    SuggestionPillChip(
-                                        word = "= ${math.result}",
-                                        isPrimary = false,
-                                        primaryBg = primaryBg,
-                                        primaryFg = primaryFg,
-                                        onClick = { onInlineMathTap(false) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.fillMaxWidth())
+            // Render InlineAutofillStrip OUTSIDE AnimatedContent so remote SurfaceView-backed
+            // InlineContentView chips (Bitwarden, KeePassDX, Google Password Manager) are never
+            // hidden or torn down by a Compose alpha graphicsLayer.
+            if (centerMode == CenterStripMode.INLINE_AUTOFILL) {
+                InlineAutofillStrip(views = inlineAutofillViews)
+            } else {
+                AnimatedContent(
+                    targetState = centerMode,
+                    transitionSpec = {
+                        fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                    },
+                    label = "topBarCenter",
+                ) { mode ->
+                    when (mode) {
+                        CenterStripMode.MASTER_MENU -> {
+                            MasterMenuStrip(
+                                isIncognito = isIncognito,
+                                oneHandedActive = oneHandedMode != OneHandedMode.OFF,
+                                onToggleIncognito = onToggleIncognito,
+                                onToggleOneHanded = onToggleOneHanded,
+                                onOpenSettings = onOpenSettings,
+                            )
                         }
-                    }
-                    CenterStripMode.INLINE_AUTOFILL -> {
-                        InlineAutofillStrip(views = inlineAutofillViews)
-                    }
-                    CenterStripMode.SUGGESTIONS -> {
-                        if (showSuggestionsEnabled && suggestions.isNotEmpty() && activePanel == ActivePanel.KEYBOARD) {
-                            val shown = suggestions.take(3)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (expandPrimarySuggestion) {
-                                    shown.forEachIndexed { idx, candidate ->
+                        CenterStripMode.INLINE_MATH -> {
+                            val math = inlineMath
+                            if (math != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (math.endsWithEquals) {
                                         SuggestionPillChip(
-                                            word = candidate.word,
-                                            isPrimary = idx == 0,
+                                            word = math.result,
+                                            isPrimary = true,
                                             primaryBg = primaryBg,
                                             primaryFg = primaryFg,
-                                            onClick = { onSuggestionTap(candidate) },
+                                            onClick = { onInlineMathTap(false) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    } else {
+                                        SuggestionPillChip(
+                                            word = math.result,
+                                            isPrimary = true,
+                                            primaryBg = primaryBg,
+                                            primaryFg = primaryFg,
+                                            onClick = { onInlineMathTap(true) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SuggestionPillChip(
+                                            word = "= ${math.result}",
+                                            isPrimary = false,
+                                            primaryBg = primaryBg,
+                                            primaryFg = primaryFg,
+                                            onClick = { onInlineMathTap(false) },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                } else {
-                                    // Fixed 3-slot grid so a single suggestion never expands across the whole bar
-                                    for (slot in 0 until 3) {
-                                        val candidate = shown.getOrNull(slot)
-                                        if (candidate != null) {
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        CenterStripMode.CLIPBOARD_CHIP -> {
+                            val clip = clipboardSuggestion
+                            if (clip != null) {
+                                ClipboardSuggestionChip(
+                                    suggestion = clip,
+                                    onPaste = { onClipboardSuggestionPaste(clip.text) },
+                                    onDismiss = onClipboardSuggestionDismiss,
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        CenterStripMode.INLINE_AUTOFILL -> {
+                            Spacer(modifier = Modifier.fillMaxWidth())
+                        }
+                        CenterStripMode.SUGGESTIONS -> {
+                            if (showSuggestionsEnabled && suggestions.isNotEmpty() && activePanel == ActivePanel.KEYBOARD) {
+                                val shown = suggestions.take(3)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (expandPrimarySuggestion) {
+                                        shown.forEachIndexed { idx, candidate ->
                                             SuggestionPillChip(
                                                 word = candidate.word,
-                                                isPrimary = slot == 0,
+                                                isPrimary = idx == 0,
                                                 primaryBg = primaryBg,
                                                 primaryFg = primaryFg,
                                                 onClick = { onSuggestionTap(candidate) },
                                                 modifier = Modifier.weight(1f),
                                             )
-                                        } else {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    } else {
+                                        // Fixed 3-slot grid so a single suggestion never expands across the whole bar
+                                        for (slot in 0 until 3) {
+                                            val candidate = shown.getOrNull(slot)
+                                            if (candidate != null) {
+                                                SuggestionPillChip(
+                                                    word = candidate.word,
+                                                    isPrimary = slot == 0,
+                                                    primaryBg = primaryBg,
+                                                    primaryFg = primaryFg,
+                                                    onClick = { onSuggestionTap(candidate) },
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            } else {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.fillMaxWidth())
                             }
-                        } else {
-                            Spacer(modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -278,6 +304,72 @@ fun KlaviaTopBar(
                 onOpenPanel(if (activePanel == ActivePanel.EMOJI) ActivePanel.KEYBOARD else ActivePanel.EMOJI)
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ClipboardSuggestionChip(
+    suggestion: ClipboardSuggestion,
+    onPaste: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val radius by animateDpAsState(
+        targetValue = if (pressed) 8.dp else 18.dp,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "clipChipRadius",
+    )
+    val bg = if (suggestion.isSensitive) colors.tertiaryContainer else colors.secondaryContainer
+    val fg = if (suggestion.isSensitive) colors.onTertiaryContainer else colors.onSecondaryContainer
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .clip(RoundedCornerShape(radius))
+            .background(bg)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onPaste)
+            .padding(start = 10.dp, end = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.ContentPaste,
+            contentDescription = "Вставить из буфера",
+            tint = fg,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = suggestion.displayPreview,
+            fontFamily = KlaviaGoogleSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(fg.copy(alpha = 0.12f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Скрыть",
+                tint = fg,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 
@@ -310,7 +402,7 @@ private fun IncognitoHeroBadge(
 }
 
 /**
- * Master Menu hidden behind the left grid button: Incognito (hat+glasses), One-Handed Mode, Settings.
+ * Master Menu hidden behind the left grid button: Incognito (hat+glasses), One-Handed Mode (hand+phone), Settings.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -347,7 +439,7 @@ private fun MasterMenuStrip(
             )
         }
 
-        // One-Handed Mode toggle pill
+        // One-Handed Mode toggle pill (hand holding phone icon)
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -360,10 +452,10 @@ private fun MasterMenuStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = if (oneHandedActive) Icons.Rounded.Smartphone else Icons.Outlined.Smartphone,
+                painter = painterResource(R.drawable.ic_one_handed),
                 contentDescription = "Режим одной рукой",
                 tint = if (oneHandedActive) colors.onPrimary else colors.onSecondaryContainer,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(21.dp),
             )
         }
 
@@ -438,13 +530,12 @@ private fun InlineAutofillStrip(
     AndroidView(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight()
-            .clipToBounds(),
+            .fillMaxHeight(),
         factory = { ctx ->
             HorizontalScrollView(ctx).apply {
                 isHorizontalScrollBarEnabled = false
-                clipToPadding = true
-                clipChildren = true
+                isFillViewport = true
+                overScrollMode = View.OVER_SCROLL_NEVER
                 addView(
                     LinearLayout(ctx).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -459,16 +550,26 @@ private fun InlineAutofillStrip(
         },
         update = { scroll ->
             val container = scroll.getChildAt(0) as LinearLayout
+            // Avoid detaching/re-attaching live InlineContentViews on Compose recompositions,
+            // as detaching tears down their remote SurfaceControlViewHost surface.
+            val unchanged = container.childCount == views.size &&
+                (0 until container.childCount).all { idx -> container.getChildAt(idx) === views[idx] }
+            if (unchanged) return@AndroidView
+
             container.removeAllViews()
             val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
             for (child in views) {
                 (child.parent as? ViewGroup)?.removeView(child)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && child is InlineContentView) {
+                    child.setZOrderedOnTop(true)
+                }
                 val lp = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { marginEnd = gapPx }
                 container.addView(child, lp)
             }
+            scroll.requestLayout()
         },
     )
 }

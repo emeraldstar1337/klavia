@@ -101,9 +101,8 @@ object InputPolicyResolver {
 
         val noPersonalizedLearning =
             (imeOptions and ImeOptionFlags.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
-        val noSuggestionsFlag =
-            inputClass == InputTypeFlags.TYPE_CLASS_TEXT &&
-                (flags and InputTypeFlags.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
+        val isSearchAction =
+            (imeOptions and ImeOptionFlags.IME_MASK_ACTION) == ImeOptionFlags.IME_ACTION_SEARCH
 
         val fieldContext = when {
             inputClass == InputTypeFlags.TYPE_CLASS_TEXT &&
@@ -115,9 +114,11 @@ object InputPolicyResolver {
         }
 
         val lowerHint = hintText?.lowercase().orEmpty()
-        val isLoginField = fieldContext == FieldContext.EMAIL ||
-            (lowerHint.isNotEmpty() && loginHintKeywords.any { it in lowerHint }) ||
-            autofillHints.any { it.lowercase() in loginAutofillHints }
+        val isLoginField = !isSearchAction && (
+            fieldContext == FieldContext.EMAIL ||
+                (lowerHint.isNotEmpty() && loginHintKeywords.any { it in lowerHint }) ||
+                autofillHints.any { it.lowercase() in loginAutofillHints }
+            )
 
         val initialLayer = when (inputClass) {
             InputTypeFlags.TYPE_CLASS_NUMBER,
@@ -126,6 +127,11 @@ object InputPolicyResolver {
             InputTypeFlags.TYPE_CLASS_PHONE -> KeyboardLayer.PHONE
             else -> KeyboardLayer.LETTERS
         }
+
+        // Google Search, Gemini, Chrome Omnibox, and Compose search bars commonly set
+        // TYPE_TEXT_FLAG_NO_SUGGESTIONS or TYPE_TEXT_VARIATION_URI. Keep T9 suggestions
+        // active for all letter fields except passwords and email/login fields.
+        val allowTextSuggestions = initialLayer == KeyboardLayer.LETTERS && !isPassword && !isLoginField
 
         val policy = when {
             isPassword -> InputPolicy(
@@ -142,8 +148,8 @@ object InputPolicyResolver {
                 mode = PrivacyMode.INCOGNITO,
                 allowLearning = false,
                 allowPersonalRead = false,
-                allowSuggestions = !isLoginField && !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
-                allowGlide = !isLoginField && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
+                allowSuggestions = allowTextSuggestions,
+                allowGlide = allowTextSuggestions,
                 allowClipboardCapture = false,
                 useIncognitoTheme = true,
             )
@@ -151,8 +157,8 @@ object InputPolicyResolver {
                 mode = PrivacyMode.NORMAL,
                 allowLearning = true,
                 allowPersonalRead = true,
-                allowSuggestions = !noSuggestionsFlag && initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
-                allowGlide = initialLayer == KeyboardLayer.LETTERS && fieldContext == FieldContext.NORMAL,
+                allowSuggestions = allowTextSuggestions,
+                allowGlide = allowTextSuggestions,
                 allowClipboardCapture = true,
                 useIncognitoTheme = false,
             )

@@ -354,12 +354,23 @@ private fun KlaviaSettingsScreen(
             // 3. One-Handed & Split Layout
             item(key = "ergonomics") {
                 SettingsSectionCard(title = "Режим одной рукой и сплит") {
-                    Text(
-                        text = "Режим одной рукой",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(bottom = 8.dp),
-                    )
+                    ) {
+                        Icon(
+                            painter = androidx.compose.ui.res.painterResource(dev.klavia.ime.R.drawable.ic_one_handed),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Режим одной рукой",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     ConnectedChoiceRow(
                         options = OneHandedMode.entries,
                         selected = settings.oneHandedMode,

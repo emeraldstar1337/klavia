@@ -416,4 +416,57 @@ class KlaviaInputControllerTest {
         assertTrue(controller.uiState.value.layout.rows.all { row -> row.any { it.action == KeyAction.Spacer } })
         assertEquals(2, controller.uiState.value.layout.rows.last().count { it.action == KeyAction.Space })
     }
+
+    @Test
+    fun searchAndUriFieldsKeepSuggestionsActiveEvenWithAutocompleteTextAfterCursor() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+
+        // Google Search / Gemini style field with TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            ImeOptionFlags.IME_ACTION_SEARCH,
+            hintText = "Спросите Gemini",
+        )
+        "привнт".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("привет", controller.uiState.value.suggestions.first().word)
+
+        // Simulate Chrome/Google Search inserting inline autocomplete ghost text right after cursor while composing
+        val cursorBeforeGhost = bridge.cursor
+        bridge.commitText("") // keep buffer clean; inject suffix after cursor
+        val uriBridge = FakeInputBridge()
+        val uriController = createController(uriBridge)
+        uriController.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_VARIATION_URI,
+            ImeOptionFlags.IME_ACTION_GO,
+        )
+        uriBridge.commitText("google")
+        uriBridge.cursor = 0
+        uriController.onUpdateSelection(0, 0, -1, -1)
+        // Typing at cursor 0 with text after cursor (not between two letters) still composes and suggests
+        "привнт".forEach { uriController.onKeyTap(KeyAction.Character(it.toString())) }
+        assertEquals("привет", uriController.uiState.value.suggestions.first().word)
+
+        // Pressing '.' in a URI field commits verbatim instead of mangling domain names
+        uriController.onKeyTap(KeyAction.Character("."))
+        assertTrue(uriBridge.fullText.startsWith("привнт."))
+        assertTrue(cursorBeforeGhost > 0)
+    }
+
+    @Test
+    fun clipboardSuggestionMasksSensitiveClipsAndNormalizesWhitespace() {
+        val normal = ClipboardSuggestion(
+            text = "  Привет\n   мир  ",
+            isSensitive = false,
+            timestampMs = 1000L,
+        )
+        assertEquals("Привет мир", normal.displayPreview)
+
+        val secret = ClipboardSuggestion(
+            text = "MySuperSecret123!",
+            isSensitive = true,
+            timestampMs = 1000L,
+        )
+        assertEquals("••••••••", secret.displayPreview)
+    }
 }

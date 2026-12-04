@@ -2,6 +2,17 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [2.0.0-alpha02] - 2026-12-04
+
+### Added
+- **Clipboard paste chip in suggestion bar:** Freshly copied text automatically surfaces as a 1-tap Material 3 Expressive pill in the top bar (with `×` dismiss, focus-time pickup, and masked `••••••••` preview for Android 13+ sensitive clips without saving to history).
+- **Material 3 Expressive launcher icon:** Redesigned adaptive icon featuring a layered 2.5D M3E `Cookie4Sided` / `Clover4Leaf` emblem with a sculpted `K·` monogram and a dedicated negative-space monochrome silhouette for Android 13+ Material You themed icons.
+- **Hand-holding-phone icon for One-Handed mode:** Replaced the plain phone glyph with a custom rounded hand-and-phone vector in the Master Menu and Settings.
+
+### Fixed
+- **Suggestions disappearing in Google Search, Gemini & Chrome address bars:** Kept T9 suggestions active on letter fields with `TYPE_TEXT_FLAG_NO_SUGGESTIONS` or `TYPE_TEXT_VARIATION_URI`, avoided misclassifying search fields as login inputs, and prevented inline autocomplete ghost text after the cursor from aborting active composing.
+- **Bitwarden / Android 11+ Inline Autofill visibility:** Forwarded `uiExtras`, added single-icon chip styling and generous presentation spec bounds, prevented `onStartInput(restarting = true)` and key taps from wiping live autofill views, enabled `setZOrderedOnTop(true)` + `isFillViewport = true`, and moved `InlineAutofillStrip` outside `AnimatedContent` while avoiding `InlineContentView` detach/re-attach on recomposition.
+
 ## [2.0.0-alpha01] - 2026-12-03
 
 ### Added

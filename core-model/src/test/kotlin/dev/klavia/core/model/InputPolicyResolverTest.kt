@@ -157,6 +157,37 @@ class InputPolicyResolverTest {
         )
         assertEquals(PrivacyMode.NORMAL, uri.policy.mode)
         assertTrue("Normal URI field stays readable for clipboard", uri.policy.allowPersonalRead)
+        assertTrue("Chrome/address bar URI field keeps T9 suggestions active", uri.policy.allowSuggestions)
         assertFalse(uri.policy.useIncognitoTheme)
+    }
+
+    @Test
+    fun googleSearchAndGeminiFieldsKeepSuggestionsActiveEvenWithNoSuggestionsFlag() {
+        val googleSearch = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            imeOptions = ImeOptionFlags.IME_ACTION_SEARCH,
+            manualIncognito = false,
+            hintText = "Поиск в Google",
+        )
+        assertEquals(PrivacyMode.NORMAL, googleSearch.policy.mode)
+        assertTrue("Google Search bar must keep suggestions enabled", googleSearch.policy.allowSuggestions)
+        assertTrue("Google Search bar must keep glide enabled", googleSearch.policy.allowGlide)
+
+        val geminiPrompt = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_NO_SUGGESTIONS,
+            imeOptions = ImeOptionFlags.IME_ACTION_SEND,
+            manualIncognito = false,
+            hintText = "Спросите Gemini",
+        )
+        assertTrue("Gemini prompt must keep suggestions enabled", geminiPrompt.policy.allowSuggestions)
+
+        val mailSearch = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT,
+            imeOptions = ImeOptionFlags.IME_ACTION_SEARCH,
+            manualIncognito = false,
+            hintText = "Поиск email",
+        )
+        assertEquals(PrivacyMode.NORMAL, mailSearch.policy.mode)
+        assertTrue("Search bar mentioning email must NOT be misclassified as a login field", mailSearch.policy.allowSuggestions)
     }
 }

@@ -578,9 +578,16 @@ class KlaviaInputController(
         val isWordChar = text.length == 1 && (text[0].isLetter() || (text[0] == '\'' && state.composingWord.isNotEmpty()))
         if (isWordChar && state.policy.allowSuggestions && state.layer == KeyboardLayer.LETTERS) {
             val charAfterCursor = ic.getTextAfterCursor(1).firstOrNull()
-            val editingMidWord = charAfterCursor != null && charAfterCursor.isLetter()
             val charBeforeCursor = if (state.composingWord.isEmpty()) ic.getTextBeforeCursor(1).lastOrNull() else null
-            val appendingToCommittedWord = state.composingWord.isEmpty() && charBeforeCursor != null && charBeforeCursor.isLetter()
+            // Only treat as mid-word editing when NOT already composing and cursor sits directly between
+            // two letters (e.g. "при|вет"). This avoids breaking T9 in search/address bars (Chrome, Google,
+            // Gemini) that display inline autocomplete text after the cursor while composing.
+            val editingMidWord = state.composingWord.isEmpty() &&
+                charBeforeCursor != null && charBeforeCursor.isLetter() &&
+                charAfterCursor != null && charAfterCursor.isLetter()
+            val appendingToCommittedWord = state.composingWord.isEmpty() &&
+                charBeforeCursor != null && charBeforeCursor.isLetter() &&
+                !editingMidWord
 
             if (editingMidWord) {
                 // Cursor is inside an existing word: commit cleanly at live cursor without breaking composing/T9
@@ -638,8 +645,10 @@ class KlaviaInputController(
         } else {
             attachedStemWord = ""
             val isPunct = text.length == 1 && text[0] in setOf('.', ',', '!', '?', ';', ':')
+            val allowPunctAutoCorrect = isPunct &&
+                !(text == "." && state.fieldContext == FieldContext.URI)
             if (state.composingWord.isNotEmpty()) {
-                if (isPunct && settings.autoCorrect && state.shouldAutoCorrect && state.suggestions.isNotEmpty()) {
+                if (allowPunctAutoCorrect && settings.autoCorrect && state.shouldAutoCorrect && state.suggestions.isNotEmpty()) {
                     val corrected = state.suggestions.first().word
                     ic.commitText(corrected + text, 1)
                     lastAutoCorrection = AutoCorrectionRecord(state.composingWord, corrected, text)
