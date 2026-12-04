@@ -557,23 +557,28 @@ private fun InlineAutofillStrip(
                 (0 until container.childCount).all { idx -> container.getChildAt(idx) === views[idx] }
             if (unchanged) return@AndroidView
 
-            container.removeAllViews()
-            val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
-            views.forEachIndexed { idx, child ->
-                (child.parent as? ViewGroup)?.removeView(child)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && child is InlineContentView) {
-                    child.setZOrderedOnTop(true)
+            runCatching {
+                container.removeAllViews()
+                val gapPx = (6 * scroll.resources.displayMetrics.density).toInt()
+                views.forEachIndexed { idx, child ->
+                    (child.parent as? ViewGroup)?.removeView(child)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && child is InlineContentView) {
+                        runCatching { child.setZOrderedOnTop(true) }
+                    }
+                    val lp = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        marginEnd = if (idx < views.lastIndex) gapPx else 0
+                    }
+                    container.addView(child, lp)
                 }
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    marginEnd = if (idx < views.lastIndex) gapPx else 0
-                }
-                container.addView(child, lp)
+                scroll.requestLayout()
             }
-            scroll.requestLayout()
+        },
+        onRelease = { scroll ->
+            runCatching { (scroll.getChildAt(0) as? ViewGroup)?.removeAllViews() }
         },
     )
 }

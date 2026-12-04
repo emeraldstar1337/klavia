@@ -42,6 +42,7 @@ import dev.klavia.ime.data.PreferencesRepository
 import dev.klavia.ime.settings.SettingsActivity
 import dev.klavia.ime.ui.keyboard.KlaviaKeyboardRoot
 import dev.klavia.ime.ui.panels.Noto3dEmojiPack
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +51,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class KlaviaInputMethodService :
     InputMethodService(),
@@ -95,7 +97,8 @@ class KlaviaInputMethodService :
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
-        serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val exceptionHandler = CoroutineExceptionHandler { _, _ -> /* Never crash IME process on background failure */ }
+        serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
         prefsRepository = PreferencesRepository(this, serviceScope)
         storageGateway = KlaviaStorageProvider.storageGateway(this)
 
@@ -116,9 +119,7 @@ class KlaviaInputMethodService :
         val glideDecoder = Shark2GlideDecoder(dictionaryRepository, EmptyUserDictionarySource)
         dictionaryRepository.startPreload(
             languages = prefsRepository.settings.value.enabledLanguages,
-        ) { lang, geo ->
-            glideDecoder.warmUp(lang, geo)
-        }
+        )
 
         controller = KlaviaInputController(
             suggestionEngine = suggestionEngine,
@@ -168,10 +169,30 @@ class KlaviaInputMethodService :
 
                 // Remember all IME callbacks so keystroke recompositions never allocate new lambdas
                 // or defeat Compose skipping on KeyboardGridWithGestures.
-                val onKeyTap = remember { { action: dev.klavia.core.model.KeyAction, tp: dev.klavia.engine.dict.TypedTouchPoint? -> controller.onKeyTap(action, touchPoint = tp) } }
-                val onLongPressAlternate = remember { { alt: String -> controller.onLongPressAlternate(alt) } }
+                val onKeyTap = remember {
+                    { action: dev.klavia.core.model.KeyAction, tp: dev.klavia.engine.dict.TypedTouchPoint? ->
+                        if (action is dev.klavia.core.model.KeyAction.Character ||
+                            action == dev.klavia.core.model.KeyAction.Space ||
+                            action == dev.klavia.core.model.KeyAction.Backspace
+                        ) {
+                            inlineAutofillHandler.clear()
+                        }
+                        controller.onKeyTap(action, touchPoint = tp)
+                    }
+                }
+                val onLongPressAlternate = remember {
+                    { alt: String ->
+                        inlineAutofillHandler.clear()
+                        controller.onLongPressAlternate(alt)
+                    }
+                }
                 val onGlobeLongPress = remember { { showSystemImePicker() } }
-                val onGlideComplete = remember { { pts: List<dev.klavia.engine.dict.GlidePoint>, geo: dev.klavia.engine.geometry.LayoutGeometry -> controller.onGlideComplete(pts, geo) } }
+                val onGlideComplete = remember {
+                    { pts: List<dev.klavia.engine.dict.GlidePoint>, geo: dev.klavia.engine.geometry.LayoutGeometry ->
+                        inlineAutofillHandler.clear()
+                        controller.onGlideComplete(pts, geo)
+                    }
+                }
                 val onSpacebarCursorMove = remember { { steps: Int -> controller.onSpacebarCursorMove(steps) } }
                 val onBackspaceSwipeDeleteWord = remember { { controller.onBackspaceSwipeDeleteWord() } }
                 val onSuggestionTap = remember { { candidate: dev.klavia.engine.dict.SuggestionCandidate -> controller.onSuggestionTap(candidate) } }
@@ -183,8 +204,20 @@ class KlaviaInputMethodService :
                     }
                 }
                 val onClipboardSuggestionDismiss = remember { { clipboardMonitor.dismissSuggestion() } }
-                val onToggleMasterMenu = remember { { controller.onToggleMasterMenu() } }
-                val onOpenPanel = remember { { panel: ActivePanel -> controller.onSetActivePanel(panel) } }
+                val onToggleMasterMenu = remember {
+                    {
+                        inlineAutofillHandler.clear()
+                        controller.onToggleMasterMenu()
+                    }
+                }
+                val onOpenPanel = remember {
+                    { panel: ActivePanel ->
+                        if (panel != ActivePanel.KEYBOARD) {
+                            inlineAutofillHandler.clear()
+                        }
+                        controller.onSetActivePanel(panel)
+                    }
+                }
                 val onToggleIncognito = remember {
                     {
                         controller.onToggleIncognito()
@@ -318,7 +351,6 @@ class KlaviaInputMethodService :
             imeOptions = info.imeOptions,
             hintText = hintPieces,
         )
-        dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
         refreshAuxiliaryData()
     }
 
@@ -341,20 +373,29 @@ class KlaviaInputMethodService :
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        moveLifecycleTo(Lifecycle.State.RESUMED)
         window?.window?.decorView?.let { decor ->
             decor.setViewTreeLifecycleOwner(this)
             decor.setViewTreeViewModelStoreOwner(this)
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
         clipboardMonitor.checkOnInputFocus()
+        dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        moveLifecycleTo(Lifecycle.State.CREATED)
+    }
+
+    private fun moveLifecycleTo(target: Lifecycle.State) {
+        runCatching {
+            if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED &&
+                lifecycleRegistry.currentState != target
+            ) {
+                lifecycleRegistry.currentState = target
+            }
+        }
     }
 
     override fun onFinishInput() {
@@ -385,7 +426,7 @@ class KlaviaInputMethodService :
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
-        return inlineAutofillHandler.onResponse(response, mainExecutor)
+        return runCatching { inlineAutofillHandler.onResponse(response, mainExecutor) }.getOrDefault(false)
     }
 
     override fun onDestroy() {
@@ -395,7 +436,7 @@ class KlaviaInputMethodService :
             runCatching { unregisterReceiver(userUnlockReceiver) }
             unlockReceiverRegistered = false
         }
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        runCatching { lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
         store.clear()
         serviceScope.cancel()
         super.onDestroy()
@@ -406,8 +447,12 @@ class KlaviaInputMethodService :
         auxRefreshJob = serviceScope.launch {
             val policy = controller.uiState.value.policy
             val retention = prefsRepository.settings.value.clipboardRetentionHours
-            clipboardItemsFlow.value = storageGateway.getClipboardItems(policy, retentionHours = retention)
-            recentEmojisFlow.value = storageGateway.getRecentEmojis(policy)
+            val (clips, emojis) = withContext(Dispatchers.IO) {
+                storageGateway.getClipboardItems(policy, retentionHours = retention) to
+                    storageGateway.getRecentEmojis(policy)
+            }
+            clipboardItemsFlow.value = clips
+            recentEmojisFlow.value = emojis
         }
     }
 

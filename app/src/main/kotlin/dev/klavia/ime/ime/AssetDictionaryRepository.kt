@@ -20,7 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Loads dictionaries offline from user-imported `.kdict` files first (if imported in Settings),
  * falling back cleanly to APK-bundled assets (`assets/dicts/{lang}.kdict`).
- * Automatically detects newly imported/deleted dictionaries on input start with zero restarts.
+ *
+ * Thread-safe & serialized per-language so concurrent startup/settings/onStartInput calls
+ * NEVER load the same dictionary twice or spike heap/GC.
  */
 class AssetDictionaryRepository(
     context: Context,
@@ -31,65 +33,73 @@ class AssetDictionaryRepository(
     private val dictionaries = ConcurrentHashMap<KeyboardLanguage, StaticDictionary>()
     private val loadedMtimes = ConcurrentHashMap<KeyboardLanguage, Long>()
     private val geometries = ConcurrentHashMap<KeyboardLanguage, LayoutGeometry>()
-
-    @Volatile
-    private var readyCallback: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> }
+    private val loadLock = Any()
 
     fun startPreload(
         languages: List<KeyboardLanguage> = listOf(KeyboardLanguage.RU, KeyboardLanguage.EN),
-        onDictionaryReady: (KeyboardLanguage, LayoutGeometry) -> Unit = { _, _ -> },
     ) {
-        readyCallback = onDictionaryReady
-        scope.launch(Dispatchers.IO) {
-            for (lang in languages) {
-                loadIfNeeded(lang)
-            }
-        }
+        syncEnabledLanguages(languages)
     }
 
     /**
      * Checks asynchronously whether any enabled language needs loading or was newly imported/removed.
      */
     fun syncEnabledLanguages(languages: List<KeyboardLanguage>) {
+        val snapshot = languages.distinct()
         scope.launch(Dispatchers.IO) {
-            for (lang in languages) {
+            for (lang in snapshot) {
                 loadIfNeeded(lang)
             }
         }
     }
 
     private fun loadIfNeeded(language: KeyboardLanguage) {
+        // Fast lock-free path when already loaded and no imported file exists / mtime unchanged
         val importedFile = ImportedDictionaryManager.fileFor(appContext, language)
         val currentMtime = if (importedFile.exists() && importedFile.length() > 16) importedFile.lastModified() else -1L
-        val prevMtime = loadedMtimes[language]
-        if (prevMtime != null && prevMtime == currentMtime && dictionaries.containsKey(language)) {
-            return
+        val fastPrev = loadedMtimes[language]
+        if (fastPrev != null && fastPrev == currentMtime && (currentMtime < 0L || dictionaries.containsKey(language))) {
+            if (dictionaries.containsKey(language) || !hasBundledAsset(language)) {
+                return
+            }
         }
 
-        val loaded: StaticDictionary? = if (currentMtime > 0L) {
-            runCatching {
-                importedFile.inputStream().use { KdictReader.read(it) }
-            }.getOrNull()
-        } else {
-            runCatching {
-                appContext.assets.open("dicts/${language.code}.kdict").use { KdictReader.read(it) }
-            }.getOrNull()
-        }
+        synchronized(loadLock) {
+            val freshMtime = if (importedFile.exists() && importedFile.length() > 16) importedFile.lastModified() else -1L
+            val prevMtime = loadedMtimes[language]
+            if (prevMtime != null && prevMtime == freshMtime) {
+                return
+            }
 
-        loadedMtimes[language] = currentMtime
-        if (loaded != null) {
-            loaded.warmUp()
-            dictionaries[language] = loaded
-            readyCallback(language, geometryFor(language))
-        } else {
-            dictionaries.remove(language)
+            val loaded: StaticDictionary? = if (freshMtime > 0L) {
+                runCatching {
+                    importedFile.inputStream().use { KdictReader.read(it) }
+                }.getOrNull()
+            } else if (hasBundledAsset(language)) {
+                runCatching {
+                    appContext.assets.open("dicts/${language.code}.kdict").use { KdictReader.read(it) }
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            loadedMtimes[language] = freshMtime
+            if (loaded != null) {
+                loaded.warmUp()
+                dictionaries[language] = loaded
+            } else {
+                dictionaries.remove(language)
+            }
         }
     }
+
+    private fun hasBundledAsset(language: KeyboardLanguage): Boolean =
+        language == KeyboardLanguage.RU || language == KeyboardLanguage.EN
 
     override fun dictionaryFor(language: KeyboardLanguage): StaticDictionary? = dictionaries[language]
 
     override fun geometryFor(language: KeyboardLanguage): LayoutGeometry =
-        geometries.getOrPut(language) {
+        geometries.computeIfAbsent(language) {
             LayoutGeometry.fromLayout(
                 KeyboardLayoutBuilder.build(
                     language = language,

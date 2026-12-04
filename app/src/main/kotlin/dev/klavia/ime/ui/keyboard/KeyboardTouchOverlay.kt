@@ -36,17 +36,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import dev.klavia.core.model.KeyAction
 import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeySpec
@@ -64,7 +63,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 internal data class KeyHitBox(
     val key: KeySpec,
@@ -577,7 +575,7 @@ fun KeyboardGridWithGestures(
             }
         }
 
-        // Single-key press preview popup hosted in unclipped Popup so row-1 keys never clip at IME top
+        // Pure-Compose key press preview overlay (zero WindowManager Popup addView/removeView per tap!)
         val popupBox = activeLetterPopup
         if (popupBox != null && longPressPopup == null) {
             val popupW = with(density) { 46.dp.toPx() }
@@ -586,75 +584,76 @@ fun KeyboardGridWithGestures(
                 .coerceIn(4f, (gridSize.width - popupW - 4f).coerceAtLeast(4f))
             val offsetY = (popupBox.rect.top - popupH - with(density) { 6.dp.toPx() })
 
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
-                properties = PopupProperties(focusable = false, clippingEnabled = false),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
-                    color = colors.primaryContainer,
-                    contentColor = colors.onPrimaryContainer,
-                    shadowElevation = 3.dp,
-                    modifier = Modifier
-                        .widthIn(min = 46.dp)
-                        .height(50.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = popupBox.key.label,
-                            style = MaterialTheme.typography.titleLargeEmphasized,
-                        )
+            Surface(
+                shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
+                color = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(12f)
+                    .graphicsLayer {
+                        translationX = offsetX
+                        translationY = offsetY
                     }
+                    .widthIn(min = 46.dp)
+                    .height(50.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    Text(
+                        text = popupBox.key.label,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
                 }
             }
         }
 
-        // Long-press alternates pill strip popup (unclipped Popup aligned to stripLeftPx)
+        // Pure-Compose long-press alternates pill strip overlay (zero BadTokenException risk!)
         val lp = longPressPopup
         if (lp != null) {
             val stripH = with(density) { 48.dp.toPx() }
             val offsetY = (lp.anchorRect.top - stripH - with(density) { 8.dp.toPx() })
 
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(lp.stripLeftPx.roundToInt(), offsetY.roundToInt()),
-                properties = PopupProperties(focusable = false, clippingEnabled = false),
+            Surface(
+                shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
+                color = colors.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(14f)
+                    .graphicsLayer {
+                        translationX = lp.stripLeftPx
+                        translationY = offsetY
+                    }
+                    .height(48.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(KlaviaDirectionBTokens.KeyPopupRadius),
-                    color = colors.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.height(48.dp),
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        lp.options.forEachIndexed { idx, opt ->
-                            val selected = idx == lp.selectedIndex
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(min = 40.dp)
-                                    .height(40.dp)
-                                    .background(
-                                        color = if (selected) colors.primary else colors.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(12.dp),
-                                    )
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = opt,
-                                    style = if (selected) {
-                                        MaterialTheme.typography.titleMediumEmphasized
-                                    } else {
-                                        MaterialTheme.typography.titleMedium
-                                    },
-                                    color = if (selected) colors.onPrimary else colors.onSurface,
+                    lp.options.forEachIndexed { idx, opt ->
+                        val selected = idx == lp.selectedIndex
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 40.dp)
+                                .height(40.dp)
+                                .background(
+                                    color = if (selected) colors.primary else colors.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(12.dp),
                                 )
-                            }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = opt,
+                                style = if (selected) {
+                                    MaterialTheme.typography.titleMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.titleMedium
+                                },
+                                color = if (selected) colors.onPrimary else colors.onSurface,
+                            )
                         }
                     }
                 }

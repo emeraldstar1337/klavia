@@ -31,9 +31,10 @@ data class ClipboardSuggestion(
 
 /**
  * Listens to Android's ClipboardManager while Klavia IME is active.
- * - Surfaces freshly copied clips as a 1-tap paste pill in the suggestion strip (in-memory only).
- * - Respects Direct Boot, Incognito / Password InputPolicy, and Android 13+ EXTRA_IS_SENSITIVE
- *   (sensitive clips are masked in preview and NEVER persisted to Room history).
+ * - Surfaces freshly copied plain text as a 1-tap paste pill in the suggestion strip (in-memory only).
+ * - Never calls coerceToText() (which triggers slow ContentResolver IPC on screenshots/URIs).
+ * - Always interacts with ClipboardManager on the Main Looper to avoid OEM background-thread crashes.
+ * - Respects Direct Boot, Incognito / Password InputPolicy, and Android 13+ EXTRA_IS_SENSITIVE.
  */
 class ClipboardMonitor(
     private val context: Context,
@@ -44,7 +45,7 @@ class ClipboardMonitor(
     private val onHistoryUpdated: () -> Unit,
 ) {
     private val clipboardManager: ClipboardManager? =
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        runCatching { context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager }.getOrNull()
 
     private val _freshSuggestion = MutableStateFlow<ClipboardSuggestion?>(null)
     val freshSuggestion: StateFlow<ClipboardSuggestion?> = _freshSuggestion.asStateFlow()
@@ -59,19 +60,21 @@ class ClipboardMonitor(
 
     fun start() {
         if (registered) return
-        clipboardManager?.addPrimaryClipChangedListener(listener)
-        registered = true
+        runCatching {
+            clipboardManager?.addPrimaryClipChangedListener(listener)
+            registered = true
+        }
     }
 
     fun stop() {
         if (!registered) return
-        clipboardManager?.removePrimaryClipChangedListener(listener)
+        runCatching { clipboardManager?.removePrimaryClipChangedListener(listener) }
         registered = false
     }
 
     /**
-     * Called when the IME gains input focus (Android 10+ allows reading primaryClip while focused).
-     * Surfaces clips copied right before the keyboard opened and expires stale chips.
+     * Posts a post-frame check on the Main Looper when the IME gains input focus so
+     * clips copied before the keyboard opened surface immediately without blocking frame 1.
      */
     fun checkOnInputFocus() {
         val current = _freshSuggestion.value
@@ -81,7 +84,7 @@ class ClipboardMonitor(
                 _freshSuggestion.value = null
             }
         }
-        scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.Main) {
             captureCurrentClip(fromFocusCheck = true)
         }
     }
@@ -101,23 +104,35 @@ class ClipboardMonitor(
     }
 
     private fun captureCurrentClip(fromFocusCheck: Boolean) {
-        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
-        val desc = clip.description
+        val manager = clipboardManager ?: return
+        val hasClip = runCatching { manager.hasPrimaryClip() }.getOrDefault(false)
+        if (!hasClip) return
+
+        val desc = runCatching { manager.primaryClipDescription }.getOrNull()
+        val hasTextMime = desc != null && (
+            desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+            )
+        if (!hasTextMime) return
+
+        val clip = runCatching { manager.primaryClip }.getOrNull() ?: return
         val isSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            desc?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+            desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
         } else {
             false
         }
 
-        val text = if (clip.itemCount > 0) {
-            runCatching { clip.getItemAt(0).coerceToText(context)?.toString() }.getOrNull()
+        // Read direct plain text ONLY (never coerceToText which opens ContentResolver URIs for screenshots/files)
+        val rawText = if (clip.itemCount > 0) {
+            runCatching { clip.getItemAt(0)?.text?.toString() }.getOrNull()
         } else {
             null
         }
-        if (text.isNullOrBlank()) return
+        if (rawText.isNullOrBlank()) return
+        val text = rawText.take(4000)
 
         val now = System.currentTimeMillis()
-        val clipTs = desc?.timestamp?.takeIf { it > 0L } ?: now
+        val clipTs = desc.timestamp.takeIf { it > 0L } ?: now
         val sig = clipSignature(text, clipTs)
         val maxAge = if (isSensitive) SENSITIVE_SUGGESTION_TTL_MS else NORMAL_SUGGESTION_TTL_MS
         val isFresh = !fromFocusCheck || (now - clipTs) in 0L..maxAge
@@ -134,14 +149,16 @@ class ClipboardMonitor(
         val policy = policyProvider()
         if (!isSensitive && settings.clipboardHistoryEnabled && policy.allowClipboardCapture && sig != lastRecordedSignature) {
             lastRecordedSignature = sig
-            scope.launch {
-                storageGateway.recordClipboardItem(
-                    text = text,
-                    isSensitive = false,
-                    policy = policy,
-                    retentionHours = settings.clipboardRetentionHours,
-                )
-                onHistoryUpdated()
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    storageGateway.recordClipboardItem(
+                        text = text,
+                        isSensitive = false,
+                        policy = policy,
+                        retentionHours = settings.clipboardRetentionHours,
+                    )
+                    onHistoryUpdated()
+                }
             }
         }
     }
