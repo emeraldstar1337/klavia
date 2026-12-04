@@ -247,7 +247,7 @@ object KeyboardLayoutBuilder {
                 KeySpec(
                     id = "num_$digit",
                     label = digit,
-                    secondaryLabel = alts.firstOrNull(),
+                    secondaryLabel = null,
                     alternates = alts,
                     action = KeyAction.Character(digit),
                     role = KeyVisualRole.LETTER,
@@ -355,7 +355,7 @@ object KeyboardLayoutBuilder {
         val row2 = listOf("@", "#", "₽", "_", "&", "-", "+", "(", ")", "/")
         val row3 = listOf("*", "\"", "'", ":", ";", "!", "?")
 
-        val r1 = row1.map { symKey(it, symbolsPrimaryAlternates[it].orEmpty()) }
+        val r1 = row1.map { symKey(it, symbolsPrimaryAlternates[it].orEmpty(), showHint = false) }
         val r2 = row2.map { symKey(it, symbolsPrimaryAlternates[it].orEmpty()) }
         val r3 = buildList {
             add(
@@ -454,7 +454,7 @@ object KeyboardLayoutBuilder {
             return KeySpec(
                 id = "numpad_$ch",
                 label = ch,
-                secondaryLabel = alts.firstOrNull(),
+                secondaryLabel = null,
                 alternates = alts,
                 action = KeyAction.Character(ch),
                 weight = 1f,
@@ -682,10 +682,14 @@ object KeyboardLayoutBuilder {
         }
     }
 
-    private fun symKey(ch: String, alternates: List<String> = emptyList()) = KeySpec(
+    private fun symKey(
+        ch: String,
+        alternates: List<String> = emptyList(),
+        showHint: Boolean = true,
+    ) = KeySpec(
         id = "sym_$ch",
         label = ch,
-        secondaryLabel = alternates.firstOrNull(),
+        secondaryLabel = if (showHint) alternates.firstOrNull() else null,
         alternates = alternates,
         action = KeyAction.Character(ch),
         role = KeyVisualRole.LETTER,

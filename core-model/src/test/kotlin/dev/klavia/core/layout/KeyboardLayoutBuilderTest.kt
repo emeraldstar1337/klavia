@@ -275,7 +275,7 @@ class KeyboardLayoutBuilderTest {
                 val key = digitMap[d] ?: error("Missing digit $d in $name")
                 val sup = expectedSuperscripts.getValue(d)
                 val sub = expectedSubscripts.getValue(d)
-                assertEquals("$name digit $d secondaryLabel", sup, key.secondaryLabel)
+                assertEquals("$name digit $d should not duplicate digit as secondaryLabel", null, key.secondaryLabel)
                 assertTrue("$name digit $d missing superscript $sup", sup in key.alternates)
                 assertTrue("$name digit $d missing subscript $sub", sub in key.alternates)
             }
