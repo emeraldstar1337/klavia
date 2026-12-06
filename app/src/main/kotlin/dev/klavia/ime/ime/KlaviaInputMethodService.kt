@@ -1,6 +1,7 @@
 package dev.klavia.ime.ime
 
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -8,6 +9,7 @@ import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsRequest
@@ -79,14 +81,20 @@ class KlaviaInputMethodService :
 
     private val clipboardItemsFlow = MutableStateFlow<List<ClipboardItemModel>>(emptyList())
     private val recentEmojisFlow = MutableStateFlow<List<String>>(emptyList())
+    private val sessionResetTokenFlow = MutableStateFlow(0)
+    private var activeInputComposeView: ComposeView? = null
     private var auxRefreshJob: Job? = null
+    private var lastDictSyncElapsedMs: Long = 0L
 
     private var unlockReceiverRegistered = false
     private val userUnlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                prefsRepository.migrateLegacyOnUserUnlocked()
                 storageGateway.onUserUnlocked()
-                refreshAuxiliaryData()
+                if (controller.uiState.value.activePanel != ActivePanel.KEYBOARD) {
+                    refreshAuxiliaryData()
+                }
             }
         }
     }
@@ -99,7 +107,7 @@ class KlaviaInputMethodService :
 
         val exceptionHandler = CoroutineExceptionHandler { _, _ -> /* Never crash IME process on background failure */ }
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
-        prefsRepository = PreferencesRepository(this, serviceScope)
+        prefsRepository = KlaviaStorageProvider.preferencesRepository(this)
         storageGateway = KlaviaStorageProvider.storageGateway(this)
 
         if (!storageGateway.isUnlocked.value) {
@@ -120,15 +128,14 @@ class KlaviaInputMethodService :
         dictionaryRepository.startPreload(
             languages = prefsRepository.settings.value.enabledLanguages,
         )
+        lastDictSyncElapsedMs = SystemClock.elapsedRealtime()
 
         controller = KlaviaInputController(
             suggestionEngine = suggestionEngine,
             glideDecoder = glideDecoder,
             onSwitchSystemIme = { showSystemImePicker() },
             onLanguageChanged = { newLang ->
-                serviceScope.launch {
-                    prefsRepository.update { it.copy(activeLanguage = newLang) }
-                }
+                prefsRepository.updateAsync { it.copy(activeLanguage = newLang) }
             },
         )
         controller.attachBridge(AndroidInputConnectionBridge { currentInputConnection })
@@ -141,19 +148,31 @@ class KlaviaInputMethodService :
             storageGateway = storageGateway,
             policyProvider = { controller.uiState.value.policy },
             settingsProvider = { prefsRepository.settings.value },
-            onHistoryUpdated = { refreshAuxiliaryData() },
+            onHistoryUpdated = {
+                serviceScope.launch {
+                    if (controller.uiState.value.activePanel == ActivePanel.CLIPBOARD) {
+                        refreshAuxiliaryData()
+                    }
+                }
+            },
         )
         clipboardMonitor.start()
 
+        // Collect persistedSettings (real disk-loaded emissions, never the pre-load placeholder)
+        // so saved AMOLED / autoCapitalize / language settings always take effect cleanly.
         serviceScope.launch {
-            prefsRepository.settings.collectLatest { settings ->
+            prefsRepository.persistedSettings.collectLatest { settings ->
                 controller.updateSettings(settings)
                 dictionaryRepository.syncEnabledLanguages(settings.enabledLanguages)
+                lastDictSyncElapsedMs = SystemClock.elapsedRealtime()
             }
         }
     }
 
     override fun onCreateInputView(): View {
+        // Dispose any previous ComposeView composition so config/orientation changes never stack
+        // zombie Compose trees that keep recomposing on every keystroke until Force Stop.
+        activeInputComposeView?.disposeComposition()
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(
                 ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@KlaviaInputMethodService.lifecycle),
@@ -166,6 +185,7 @@ class KlaviaInputMethodService :
                 val clipboardItems by clipboardItemsFlow.collectAsState()
                 val recentEmojis by recentEmojisFlow.collectAsState()
                 val isUnlocked by storageGateway.isUnlocked.collectAsState()
+                val sessionResetToken by sessionResetTokenFlow.collectAsState()
 
                 // Remember all IME callbacks so keystroke recompositions never allocate new lambdas
                 // or defeat Compose skipping on KeyboardGridWithGestures.
@@ -179,6 +199,15 @@ class KlaviaInputMethodService :
                         }
                         controller.onKeyTap(action, touchPoint = tp)
                     }
+                }
+                val onBackspaceRepeat = remember {
+                    { deleteWord: Boolean ->
+                        inlineAutofillHandler.clear()
+                        controller.onBackspaceRepeat(deleteWord)
+                    }
+                }
+                val onBackspaceRepeatFinished = remember {
+                    { controller.onBackspaceRepeatFinished() }
                 }
                 val onLongPressAlternate = remember {
                     { alt: String ->
@@ -214,6 +243,7 @@ class KlaviaInputMethodService :
                     { panel: ActivePanel ->
                         if (panel != ActivePanel.KEYBOARD) {
                             inlineAutofillHandler.clear()
+                            refreshAuxiliaryData()
                         }
                         controller.onSetActivePanel(panel)
                     }
@@ -221,15 +251,14 @@ class KlaviaInputMethodService :
                 val onToggleIncognito = remember {
                     {
                         controller.onToggleIncognito()
-                        refreshAuxiliaryData()
+                        if (controller.uiState.value.activePanel != ActivePanel.KEYBOARD) {
+                            refreshAuxiliaryData()
+                        }
                     }
                 }
                 val onSetOneHandedMode = remember {
                     { mode: dev.klavia.core.model.OneHandedMode ->
-                        serviceScope.launch {
-                            prefsRepository.update { it.copy(oneHandedMode = mode) }
-                        }
-                        Unit
+                        prefsRepository.updateAsync { it.copy(oneHandedMode = mode) }
                     }
                 }
                 val onSplitModeChanged = remember { { split: Boolean -> controller.setSplitLayoutActive(split) } }
@@ -294,7 +323,10 @@ class KlaviaInputMethodService :
                     recentEmojis = recentEmojis,
                     emojiPack = emojiPack,
                     isDirectBootLocked = !isUnlocked,
+                    sessionResetToken = sessionResetToken,
                     onKeyTap = onKeyTap,
+                    onBackspaceRepeat = onBackspaceRepeat,
+                    onBackspaceRepeatFinished = onBackspaceRepeatFinished,
                     onLongPressAlternate = onLongPressAlternate,
                     onGlobeLongPress = onGlobeLongPress,
                     onGlideComplete = onGlideComplete,
@@ -320,6 +352,7 @@ class KlaviaInputMethodService :
             }
         }
 
+        activeInputComposeView = composeView
         bindViewTreeOwners(composeView)
         return composeView
     }
@@ -351,7 +384,6 @@ class KlaviaInputMethodService :
             imeOptions = info.imeOptions,
             hintText = hintPieces,
         )
-        refreshAuxiliaryData()
     }
 
     override fun onUpdateSelection(
@@ -380,11 +412,16 @@ class KlaviaInputMethodService :
             decor.setViewTreeSavedStateRegistryOwner(this)
         }
         clipboardMonitor.checkOnInputFocus()
-        dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed - lastDictSyncElapsedMs >= 10_000L) {
+            lastDictSyncElapsedMs = nowElapsed
+            dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        sessionResetTokenFlow.value += 1
         moveLifecycleTo(Lifecycle.State.CREATED)
     }
 
@@ -429,7 +466,17 @@ class KlaviaInputMethodService :
         return runCatching { inlineAutofillHandler.onResponse(response, mainExecutor) }.getOrDefault(false)
     }
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            emojiPack.trimCache()
+        }
+    }
+
     override fun onDestroy() {
+        activeInputComposeView?.disposeComposition()
+        activeInputComposeView = null
         clipboardMonitor.stop()
         emojiPack.close()
         if (unlockReceiverRegistered) {

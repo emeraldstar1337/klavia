@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class Noto3dEmojiPack(context: Context) {
 
     private val appContext = context.applicationContext
-    private val cache = LruCache<String, ImageBitmap>(320)
+    private val cache = LruCache<String, ImageBitmap>(180)
 
     private val _allEmojis = MutableStateFlow(EmojiData.fallbackEmojis)
     val allEmojis: StateFlow<List<String>> = _allEmojis.asStateFlow()
@@ -80,7 +80,12 @@ class Noto3dEmojiPack(context: Context) {
         }
     }
 
+    fun trimCache() {
+        runCatching { cache.evictAll() }
+    }
+
     fun close() {
+        runCatching { cache.evictAll() }
         runCatching { assetFd?.close() }
         assetFd = null
         mappedBuffer = null

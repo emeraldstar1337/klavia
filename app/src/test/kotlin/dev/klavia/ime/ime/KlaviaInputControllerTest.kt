@@ -388,9 +388,10 @@ class KlaviaInputControllerTest {
         controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
 
         bridge.commitText("привет")
-        // Place cursor right in the middle of "привет" (after "при") and insert "X"
+        // Place cursor right in the middle of "привет" (after "при") and insert "X" using Shift
         bridge.cursor = 3
         controller.onUpdateSelection(3, 3, -1, -1)
+        controller.onKeyTap(KeyAction.Shift)
         controller.onKeyTap(KeyAction.Character("X"))
         assertEquals("приXвет", bridge.fullText)
         assertEquals("", controller.uiState.value.composingWord)
@@ -468,5 +469,90 @@ class KlaviaInputControllerTest {
             timestampMs = 1000L,
         )
         assertEquals("••••••••", secret.displayPreview)
+    }
+
+    @Test
+    fun fastRolloverAndStaleAsyncSelectionNeverCapitalizeSecondLetter() {
+        val bridge = FakeInputBridge()
+        val controller = KlaviaInputController(
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
+            onSwitchSystemIme = {},
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = true))
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            ImeOptionFlags.IME_ACTION_SEND,
+        )
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // Thumb 1 commits "Е", dropping shiftState to OFF; Thumb 2 still held stale uppercase "С" from rollover
+        controller.onKeyTap(KeyAction.Character("Е"), nowMs = 1000L)
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+
+        // Even if a stale async onUpdateSelection(0, 0, -1, -1) arrives right after typing "Е", shift stays OFF
+        controller.onUpdateSelection(0, 0, -1, -1, nowMs = 1020L)
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+
+        // Stale uppercase "С" from pre-recomposition rollover MUST normalize to lowercase "с" ("Если", not "ЕСли")
+        controller.onKeyTap(KeyAction.Character("С"), nowMs = 1030L)
+        controller.onKeyTap(KeyAction.Character("л"), nowMs = 1060L)
+        controller.onKeyTap(KeyAction.Character("и"), nowMs = 1090L)
+        assertEquals("Если", bridge.fullText)
+
+        // Reverse rollover: tapping Shift then stale lowercase "д" before layout recomposes must yield "Д"
+        controller.onKeyTap(KeyAction.Space, nowMs = 1120L)
+        controller.onKeyTap(KeyAction.Shift, nowMs = 1150L)
+        controller.onKeyTap(KeyAction.Character("д"), nowMs = 1160L)
+        controller.onKeyTap(KeyAction.Character("а"), nowMs = 1190L)
+        assertEquals("Если Да", bridge.fullText)
+    }
+
+    @Test
+    fun disablingAutoCapitalizeImmediatelyDropsActiveOnceShift() {
+        val bridge = FakeInputBridge()
+        val controller = KlaviaInputController(
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
+            onSwitchSystemIme = {},
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = true))
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            ImeOptionFlags.IME_ACTION_SEND,
+        )
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // When persisted settings finish loading (or user disables auto-cap), ShiftState.ONCE clears immediately
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = false))
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+    }
+
+    @Test
+    fun backspaceRepeatDeletesRapidlyByCharsAndWordsAndReconcilesOnFinish() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            ImeOptionFlags.IME_ACTION_SEND,
+        )
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = true))
+
+        bridge.commitText("привет мой дорогой друг")
+        repeat(4) { controller.onBackspaceRepeat(deleteWord = false) }
+        assertEquals("привет мой дорогой ", bridge.fullText)
+
+        controller.onBackspaceRepeat(deleteWord = true)
+        assertEquals("привет мой ", bridge.fullText)
+        controller.onBackspaceRepeat(deleteWord = true)
+        assertEquals("привет ", bridge.fullText)
+        controller.onBackspaceRepeat(deleteWord = true)
+        assertEquals("", bridge.fullText)
+
+        // Release triggers final reconciliation (auto-cap ShiftState.ONCE restored for empty field)
+        controller.onBackspaceRepeatFinished()
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
     }
 }

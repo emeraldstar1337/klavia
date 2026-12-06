@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,16 +45,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -154,10 +163,12 @@ fun KlaviaTopBar(
         }
 
         // Center: Suggestions / Clipboard Chip / Inline Math / Inline Autofill / Expanded Master Menu
+        var centerStripWidthPx by remember { mutableIntStateOf(0) }
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .onSizeChanged { centerStripWidthPx = it.width },
             contentAlignment = Alignment.Center,
         ) {
             // Render InlineAutofillStrip OUTSIDE AnimatedContent so remote SurfaceView-backed
@@ -241,41 +252,14 @@ fun KlaviaTopBar(
                         CenterStripMode.SUGGESTIONS -> {
                             if (showSuggestionsEnabled && suggestions.isNotEmpty() && activePanel == ActivePanel.KEYBOARD) {
                                 val shown = suggestions.take(3)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (expandPrimarySuggestion) {
-                                        shown.forEachIndexed { idx, candidate ->
-                                            SuggestionPillChip(
-                                                word = candidate.word,
-                                                isPrimary = idx == 0,
-                                                primaryBg = primaryBg,
-                                                primaryFg = primaryFg,
-                                                onClick = { onSuggestionTap(candidate) },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    } else {
-                                        // Fixed 3-slot grid so a single suggestion never expands across the whole bar
-                                        for (slot in 0 until 3) {
-                                            val candidate = shown.getOrNull(slot)
-                                            if (candidate != null) {
-                                                SuggestionPillChip(
-                                                    word = candidate.word,
-                                                    isPrimary = slot == 0,
-                                                    primaryBg = primaryBg,
-                                                    primaryFg = primaryFg,
-                                                    onClick = { onSuggestionTap(candidate) },
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            } else {
-                                                Spacer(modifier = Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
+                                AdaptiveSuggestionStrip(
+                                    suggestions = shown,
+                                    viewportWidthPx = centerStripWidthPx,
+                                    expandPrimarySuggestion = expandPrimarySuggestion,
+                                    primaryBg = primaryBg,
+                                    primaryFg = primaryFg,
+                                    onSuggestionTap = onSuggestionTap,
+                                )
                             } else {
                                 Spacer(modifier = Modifier.fillMaxWidth())
                             }
@@ -483,6 +467,108 @@ private fun MasterMenuStrip(
     }
 }
 
+@Composable
+private fun AdaptiveSuggestionStrip(
+    suggestions: List<SuggestionCandidate>,
+    viewportWidthPx: Int,
+    expandPrimarySuggestion: Boolean,
+    primaryBg: Color,
+    primaryFg: Color,
+    onSuggestionTap: (SuggestionCandidate) -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val gapPx = with(density) { 6.dp.roundToPx() }
+    val pillHeightPx = with(density) { 36.dp.roundToPx() }
+    val minPillPx = with(density) { 54.dp.roundToPx() }
+    val maxPillPx = with(density) { 260.dp.roundToPx() }
+
+    LaunchedEffect(suggestions.firstOrNull()?.word, suggestions.size) {
+        if (scrollState.value != 0) {
+            scrollState.scrollTo(0)
+        }
+    }
+
+    Layout(
+        content = {
+            suggestions.forEachIndexed { idx, candidate ->
+                SuggestionPillChip(
+                    word = candidate.word,
+                    isPrimary = idx == 0,
+                    primaryBg = primaryBg,
+                    primaryFg = primaryFg,
+                    onClick = { onSuggestionTap(candidate) },
+                )
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(scrollState),
+    ) { measurables, _ ->
+        val count = measurables.size
+        if (count == 0) {
+            return@Layout layout(viewportWidthPx.coerceAtLeast(0), pillHeightPx) {}
+        }
+
+        val naturalWidths = IntArray(count) { i ->
+            measurables[i].maxIntrinsicWidth(pillHeightPx).coerceIn(minPillPx, maxPillPx)
+        }
+        val totalGaps = gapPx * (count - 1)
+        val totalNatural = naturalWidths.sum() + totalGaps
+
+        val targetWidths = IntArray(count)
+        if (viewportWidthPx <= 0 || totalNatural >= viewportWidthPx) {
+            // Long words overflow the narrow center strip: keep full readable width for every pill
+            // so words are never chopped to "перез…" and let the strip scroll smoothly.
+            for (i in 0 until count) targetWidths[i] = naturalWidths[i]
+        } else if (expandPrimarySuggestion || count >= 3) {
+            // All pills fit inside the strip: distribute spare width proportionally across pills.
+            val extra = viewportWidthPx - totalNatural
+            val naturalSum = naturalWidths.sum().coerceAtLeast(1)
+            var assignedExtra = 0
+            for (i in 0 until count) {
+                val share = if (i == count - 1) {
+                    extra - assignedExtra
+                } else {
+                    (extra.toLong() * naturalWidths[i] / naturalSum).toInt()
+                }
+                assignedExtra += share
+                targetWidths[i] = naturalWidths[i] + share
+            }
+        } else {
+            // Compact mode (expandPrimarySuggestion == false) with 1–2 suggestions:
+            // keep short words compact (~1/3 width) while letting a long word take its full natural width.
+            val slotThird = ((viewportWidthPx - gapPx * 2) / 3).coerceAtLeast(minPillPx)
+            var used = 0
+            for (i in 0 until count) {
+                val w = maxOf(naturalWidths[i], slotThird)
+                targetWidths[i] = w
+                used += w
+            }
+            val overflow = (used + totalGaps) - viewportWidthPx
+            if (overflow > 0) {
+                // Keep full natural width when 2 medium pills exceed 2/3, never shrinking below naturalWidths
+                for (i in 0 until count) {
+                    targetWidths[i] = naturalWidths[i]
+                }
+            }
+        }
+
+        val placeables = Array(count) { i ->
+            measurables[i].measure(Constraints.fixed(targetWidths[i], pillHeightPx))
+        }
+        val contentWidth = targetWidths.sum() + totalGaps
+        val layoutWidth = maxOf(contentWidth, viewportWidthPx)
+        layout(layoutWidth, pillHeightPx) {
+            var x = 0
+            for (i in 0 until count) {
+                placeables[i].placeRelative(x = x, y = 0)
+                x += placeables[i].width + gapPx
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SuggestionPillChip(
@@ -503,6 +589,11 @@ private fun SuggestionPillChip(
         animationSpec = motion.fastSpatialSpec(),
         label = "chipRadius",
     )
+    val adaptiveFontSp = when {
+        word.length >= 15 -> 12.sp
+        word.length >= 11 -> 13.sp
+        else -> 14.sp
+    }
 
     Box(
         modifier = modifier
@@ -510,16 +601,17 @@ private fun SuggestionPillChip(
             .clip(RoundedCornerShape(radius))
             .background(if (isPrimary) primaryBg else colors.surfaceContainerHigh)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = word,
             fontFamily = KlaviaGoogleSans,
             fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.SemiBold,
-            fontSize = 14.sp,
+            fontSize = adaptiveFontSp,
             color = if (isPrimary) primaryFg else colors.onSurface,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
     }

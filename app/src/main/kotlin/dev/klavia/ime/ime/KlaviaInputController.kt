@@ -81,6 +81,7 @@ class KlaviaInputController(
 
     private var lastShiftTapMs: Long = 0L
     private var lastSpaceTapMs: Long = 0L
+    private var lastComposingWriteMs: Long = 0L
     private var lastAutoCorrection: AutoCorrectionRecord? = null
     private var lastGlidedWord: GlidedWordRecord? = null
     // Purely in-memory per-session reject set (cleared on finishInput; zero disk persistence)
@@ -126,18 +127,31 @@ class KlaviaInputController(
         newSelEnd: Int,
         candidatesStart: Int,
         candidatesEnd: Int,
+        nowMs: Long = System.currentTimeMillis(),
     ) {
         val state = _uiState.value
         val ic = bridge
         val hasRangeSelection = newSelStart != newSelEnd
 
         if (state.composingWord.isNotEmpty()) {
+            val noCandidateSpan = candidatesStart < 0 || candidatesEnd < 0
             val movedOutsideComposing =
                 hasRangeSelection ||
-                    candidatesStart < 0 ||
-                    candidatesEnd < 0 ||
+                    noCandidateSpan ||
                     newSelStart != candidatesEnd
             if (movedOutsideComposing) {
+                val before64 = if (!hasRangeSelection && ic != null) ic.getTextBeforeCursor(64) else ""
+                // Ignore stale pre-keystroke async onUpdateSelection(0, 0, -1, -1) or editors that
+                // haven't echoed the composing span yet while the live text before cursor still matches:
+                // otherwise typing the first capital letter quickly ("Если") gets flipped back to
+                // ShiftState.ONCE and capitalizes the second letter ("ЕСли").
+                val isStaleAsyncEvent = !hasRangeSelection &&
+                    noCandidateSpan &&
+                    (before64.endsWith(state.composingWord) ||
+                        (newSelStart == 0 && before64.isEmpty() && (nowMs - lastComposingWriteMs) in 0L..120L))
+                if (isStaleAsyncEvent) {
+                    return
+                }
                 ic?.finishComposingText()
                 composingTouches.clear()
                 attachedStemWord = ""
@@ -145,7 +159,6 @@ class KlaviaInputController(
                 cachedPreviousWord = null
                 lastAutoCorrection = null
                 lastGlidedWord = null
-                val before64 = if (!hasRangeSelection && ic != null) ic.getTextBeforeCursor(64) else ""
                 val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
                     ShiftState.CAPS_LOCK
                 } else {
@@ -230,6 +243,7 @@ class KlaviaInputController(
 
     fun updateSettings(newSettings: KlaviaSettings) {
         val prevShowNum = settings.showNumberRow
+        val prevAutoCap = settings.autoCapitalize
         val isInitialLoad = !hasAppliedInitialSettings
         hasAppliedInitialSettings = true
         settings = newSettings
@@ -239,16 +253,28 @@ class KlaviaInputController(
                 state.language in newSettings.enabledLanguages -> state.language
                 else -> newSettings.activeLanguage
             }
+            val nextShift = when {
+                prevAutoCap == newSettings.autoCapitalize -> state.shiftState
+                state.shiftState == ShiftState.CAPS_LOCK -> ShiftState.CAPS_LOCK
+                !newSettings.autoCapitalize && state.shiftState == ShiftState.ONCE -> ShiftState.OFF
+                newSettings.autoCapitalize && state.shiftState == ShiftState.OFF && state.composingWord.isEmpty() ->
+                    computeAutoCapShift(state.layer)
+                else -> state.shiftState
+            }
             val nextSuggestions = if (!newSettings.showSuggestions || !state.policy.allowSuggestions) {
                 emptyList()
             } else {
                 state.suggestions
             }
+            val layoutChanged = prevShowNum != newSettings.showNumberRow ||
+                validLang != state.language ||
+                nextShift != state.shiftState
             state.copy(
                 language = validLang,
+                shiftState = nextShift,
                 suggestions = nextSuggestions,
-                layout = if (prevShowNum != newSettings.showNumberRow || validLang != state.language) {
-                    rebuildLayout(validLang, state.layer, state.shiftState, state.imeAction, state.fieldContext)
+                layout = if (layoutChanged) {
+                    rebuildLayout(validLang, state.layer, nextShift, state.imeAction, state.fieldContext)
                 } else {
                     state.layout
                 },
@@ -417,7 +443,7 @@ class KlaviaInputController(
         touchPoint: TypedTouchPoint? = null,
     ) {
         when (action) {
-            is KeyAction.Character -> handleCharacterTap(action.text, touchPoint)
+            is KeyAction.Character -> handleCharacterTap(action.text, touchPoint, applyLiveShift = true, nowMs = nowMs)
             KeyAction.Space -> handleSpaceTap(nowMs)
             KeyAction.Backspace -> handleBackspaceTap()
             KeyAction.Shift -> handleShiftTap(nowMs)
@@ -429,7 +455,135 @@ class KlaviaInputController(
     }
 
     fun onLongPressAlternate(text: String) {
-        handleCharacterTap(text, touchPoint = null)
+        handleCharacterTap(text, touchPoint = null, applyLiveShift = false)
+    }
+
+    /**
+     * Lightweight high-speed repeat deletion while Backspace is held down.
+     * Skips T9 suggestion lookups, inline math detection, and auto-cap queries until release
+     * so holding Backspace deletes smoothly even inside heavy WebViews and chat apps.
+     */
+    fun onBackspaceRepeat(deleteWord: Boolean) {
+        val ic = bridge ?: return
+        val state = _uiState.value
+        lastAutoCorrection = null
+        lastGlidedWord = null
+        attachedStemWord = ""
+        hasCachedPreviousWord = false
+        cachedPreviousWord = null
+
+        if (state.composingWord.isNotEmpty()) {
+            if (deleteWord) {
+                composingTouches.clear()
+                ic.commitText("", 1)
+                _uiState.update {
+                    it.copy(
+                        composingWord = "",
+                        suggestions = emptyList(),
+                        shouldAutoCorrect = false,
+                        inlineMath = null,
+                    )
+                }
+            } else {
+                val trimmed = removeLastCodePoint(state.composingWord)
+                if (composingTouches.isNotEmpty()) {
+                    composingTouches.removeAt(composingTouches.lastIndex)
+                }
+                if (trimmed.isEmpty()) {
+                    composingTouches.clear()
+                    ic.commitText("", 1)
+                } else {
+                    ic.setComposingText(trimmed, 1)
+                }
+                _uiState.update {
+                    it.copy(
+                        composingWord = trimmed,
+                        suggestions = emptyList(),
+                        shouldAutoCorrect = false,
+                        inlineMath = null,
+                    )
+                }
+            }
+            return
+        }
+
+        if (deleteWord) {
+            val before = ic.getTextBeforeCursor(48)
+            if (before.isEmpty()) {
+                ic.sendBackspaceKeyEvent()
+            } else {
+                var cut = before.length
+                while (cut > 0 && before[cut - 1].isWhitespace()) cut--
+                while (cut > 0 && !before[cut - 1].isWhitespace()) cut--
+                val deleteLen = (before.length - cut).coerceAtLeast(1)
+                ic.deleteSurroundingText(deleteLen, 0)
+            }
+        } else {
+            val before = ic.getTextBeforeCursor(8)
+            if (before.isEmpty()) {
+                ic.sendBackspaceKeyEvent()
+            } else {
+                ic.deleteSurroundingText(lastGraphemeLength(before), 0)
+            }
+        }
+
+        if (state.suggestions.isNotEmpty() || state.shouldAutoCorrect || state.inlineMath != null) {
+            _uiState.update {
+                it.copy(
+                    suggestions = emptyList(),
+                    shouldAutoCorrect = false,
+                    inlineMath = null,
+                )
+            }
+        }
+    }
+
+    /**
+     * Reconciles auto-cap shift, trailing-word suggestions, and inline math once after Backspace hold ends.
+     */
+    fun onBackspaceRepeatFinished() {
+        val ic = bridge ?: return
+        val state = _uiState.value
+        if (state.composingWord.isNotEmpty()) {
+            if (state.policy.allowSuggestions && settings.showSuggestions) {
+                refreshSuggestions(state.composingWord)
+            }
+            return
+        }
+        val before64 = ic.getTextBeforeCursor(64)
+        val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShiftFromBefore(state.layer, before64)
+        }
+        val charAfter = ic.getTextAfterCursor(1).firstOrNull()
+        val trailingWord = if (charAfter == null || !charAfter.isLetter()) {
+            extractTrailingWordFromBefore(before64)
+        } else {
+            null
+        }
+        val showStemSuggestions = trailingWord != null &&
+            state.policy.allowSuggestions &&
+            settings.showSuggestions &&
+            state.layer == KeyboardLayer.LETTERS
+        attachedStemWord = if (showStemSuggestions) trailingWord else ""
+        val nextMath = detectInlineMathFromBefore(state.policy.mode, before64)
+        _uiState.update {
+            it.copy(
+                shiftState = nextShift,
+                suggestions = if (showStemSuggestions) it.suggestions else emptyList(),
+                shouldAutoCorrect = false,
+                inlineMath = nextMath,
+                layout = if (nextShift != it.shiftState) {
+                    rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                } else {
+                    it.layout
+                },
+            )
+        }
+        if (showStemSuggestions) {
+            refreshSuggestionsForCommittedStem(trailingWord)
+        }
     }
 
     fun onSuggestionTap(candidate: SuggestionCandidate) {
@@ -586,11 +740,25 @@ class KlaviaInputController(
         return state
     }
 
-    private fun handleCharacterTap(text: String, touchPoint: TypedTouchPoint? = null) {
+    private fun handleCharacterTap(
+        rawText: String,
+        touchPoint: TypedTouchPoint? = null,
+        applyLiveShift: Boolean = true,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         val ic = bridge ?: return
         val state = syncStaleComposing(ic)
         lastAutoCorrection = null
         lastGlidedWord = null
+
+        // Always resolve letter case from the live authoritative shiftState so fast multi-touch rollover
+        // (before Compose finishes syncing the next frame's layout) never produces "ЕСли" double-caps
+        // or drops a fast Shift+letter chord.
+        val text = if (applyLiveShift && state.layer == KeyboardLayer.LETTERS && rawText.length == 1 && rawText[0].isLetter()) {
+            if (state.shiftState == ShiftState.OFF) rawText.lowercase() else rawText.uppercase()
+        } else {
+            rawText
+        }
 
         val isWordChar = text.length == 1 && (text[0].isLetter() || (text[0] == '\'' && state.composingWord.isNotEmpty()))
         if (isWordChar && state.policy.allowSuggestions && state.layer == KeyboardLayer.LETTERS) {
@@ -653,6 +821,7 @@ class KlaviaInputController(
                 }
                 val nextComposing = state.composingWord + text
                 composingTouches.add(touchPoint)
+                lastComposingWriteMs = nowMs
                 ic.setComposingText(nextComposing, 1)
                 val nextShift = if (state.shiftState == ShiftState.ONCE) ShiftState.OFF else state.shiftState
                 _uiState.update {

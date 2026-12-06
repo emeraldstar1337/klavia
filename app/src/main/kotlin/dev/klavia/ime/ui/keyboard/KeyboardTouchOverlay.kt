@@ -185,7 +185,10 @@ fun KeyboardGridWithGestures(
     spacebarCursorEnabled: Boolean,
     backspaceSwipeEnabled: Boolean,
     inputEnabled: Boolean = true,
+    sessionResetToken: Int = 0,
     onKeyTap: (KeyAction, TypedTouchPoint?) -> Unit,
+    onBackspaceRepeat: (deleteWord: Boolean) -> Unit,
+    onBackspaceRepeatFinished: () -> Unit,
     onLongPressAlternate: (String) -> Unit,
     onGlobeLongPress: () -> Unit,
     onGlideComplete: (List<GlidePoint>, LayoutGeometry) -> Unit,
@@ -224,9 +227,11 @@ fun KeyboardGridWithGestures(
     val latestBackspaceSwipe by rememberUpdatedState(backspaceSwipeEnabled)
     val latestInputEnabled by rememberUpdatedState(inputEnabled)
     val latestOnKeyTap by rememberUpdatedState(onKeyTap)
+    val latestOnBackspaceRepeat by rememberUpdatedState(onBackspaceRepeat)
+    val latestOnBackspaceRepeatFinished by rememberUpdatedState(onBackspaceRepeatFinished)
 
-    LaunchedEffect(inputEnabled) {
-        if (!inputEnabled) {
+    LaunchedEffect(inputEnabled, sessionResetToken) {
+        if (!inputEnabled || sessionResetToken > 0) {
             pressedKeyIds.clear()
             activeLetterPopup = null
             longPressPopup = null
@@ -281,7 +286,8 @@ fun KeyboardGridWithGestures(
                 gridSize = coords.size
                 gridOriginInRoot = coords.positionInRoot()
             }
-            .pointerInput(Unit) {
+            .pointerInput(sessionResetToken, inputEnabled) {
+                if (!inputEnabled) return@pointerInput
                 coroutineScope {
                     val pointerScope = this
                     var activeMode: GestureMode = GestureMode.IDLE
@@ -300,10 +306,31 @@ fun KeyboardGridWithGestures(
                         repeatBackspaceJob = null
                     }
 
+                    fun resetGestureState(notifyBackspaceFinish: Boolean = false) {
+                        val wasBackspaceRepeat = activeMode == GestureMode.BACKSPACE_REPEAT
+                        cancelTimers()
+                        pressedKeyIds.clear()
+                        activeLetterPopup = null
+                        longPressPopup = null
+                        primaryPointerId = null
+                        startBox = null
+                        activeMode = GestureMode.IDLE
+                        if (notifyBackspaceFinish && wasBackspaceRepeat) {
+                            latestOnBackspaceRepeatFinished()
+                        }
+                    }
+
                     try {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
+                                // Self-heal if Android cancelled/dropped the primary pointer (e.g. Back edge swipe,
+                                // notification shade, palm rejection, or system IME dialog stealing focus).
+                                val trackedId = primaryPointerId
+                                if (trackedId != null && event.changes.none { it.id == trackedId }) {
+                                    resetGestureState(notifyBackspaceFinish = true)
+                                }
+
                                 for (change in event.changes) {
                                     val id = change.id
                                     val pos = change.position
@@ -312,6 +339,13 @@ fun KeyboardGridWithGestures(
                                     if (change.pressed && !change.previousPressed) {
                                         if (!latestInputEnabled) {
                                             continue
+                                        }
+                                        // If previous primary pointer is no longer pressed in this event, recover immediately
+                                        // instead of wedging the keyboard until Force Stop.
+                                        if (primaryPointerId != null &&
+                                            event.changes.none { it.id == primaryPointerId && it.pressed }
+                                        ) {
+                                            resetGestureState(notifyBackspaceFinish = true)
                                         }
                                         // Ignore stray second finger while an active continuous gesture is running
                                         if (primaryPointerId != null &&
@@ -354,11 +388,23 @@ fun KeyboardGridWithGestures(
                                             when (liveHit.key.action) {
                                                 KeyAction.Backspace -> {
                                                     repeatBackspaceJob = pointerScope.launch {
-                                                        delay(360L)
-                                                        while (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                            latestOnKeyTap(KeyAction.Backspace, null)
-                                                            latestOnHapticTick(false)
-                                                            delay(65L)
+                                                        delay(280L)
+                                                        if (activeMode != GestureMode.TAP || primaryPointerId != id) return@launch
+                                                        activeMode = GestureMode.BACKSPACE_REPEAT
+                                                        var tick = 0
+                                                        while (activeMode == GestureMode.BACKSPACE_REPEAT && primaryPointerId == id) {
+                                                            tick++
+                                                            val deleteWord = tick >= 19
+                                                            latestOnBackspaceRepeat(deleteWord)
+                                                            if (deleteWord || tick <= 2 || tick % 2 == 0) {
+                                                                latestOnHapticTick(false)
+                                                            }
+                                                            val nextDelay = when {
+                                                                deleteWord -> 85L
+                                                                tick >= 9 -> 24L
+                                                                else -> 42L
+                                                            }
+                                                            delay(nextDelay)
                                                         }
                                                     }
                                                 }
@@ -366,8 +412,10 @@ fun KeyboardGridWithGestures(
                                                     longPressJob = pointerScope.launch {
                                                         delay(360L)
                                                         if (activeMode == GestureMode.TAP && primaryPointerId == id) {
-                                                            activeMode = GestureMode.CONSUMED
+                                                            // Reset gesture state immediately so the system IME picker
+                                                            // stealing focus before ACTION_UP can never freeze touches.
                                                             latestOnHapticTick(true)
+                                                            resetGestureState()
                                                             latestOnGlobeLongPress()
                                                         }
                                                     }
@@ -557,6 +605,9 @@ fun KeyboardGridWithGestures(
                                                         if (chosen != null) latestOnLongPressAlt(chosen)
                                                     }
                                                 }
+                                                GestureMode.BACKSPACE_REPEAT -> {
+                                                    latestOnBackspaceRepeatFinished()
+                                                }
                                                 GestureMode.GLIDE -> {
                                                     val geo = latestGeometry
                                                     if (geo != null && rawGlideNorm.size >= 2) {
@@ -675,8 +726,16 @@ fun KeyboardGridWithGestures(
                     .height(50.dp),
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                    val previewLabel = if (layout.layer == KeyboardLayer.LETTERS &&
+                        popupBox.key.label.length == 1 &&
+                        popupBox.key.label[0].isLetter()
+                    ) {
+                        if (shiftState == ShiftState.OFF) popupBox.key.label.lowercase() else popupBox.key.label.uppercase()
+                    } else {
+                        popupBox.key.label
+                    }
                     Text(
-                        text = popupBox.key.label,
+                        text = previewLabel,
                         style = MaterialTheme.typography.titleLargeEmphasized,
                     )
                 }
@@ -794,5 +853,6 @@ private enum class GestureMode {
     GLIDE,
     SPACEBAR_CURSOR,
     BACKSPACE_SWIPE,
+    BACKSPACE_REPEAT,
     CONSUMED,
 }

@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.lifecycleScope
 import dev.klavia.core.model.HapticStrength
 import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeyboardHeightPreset
@@ -111,7 +110,7 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        prefsRepository = PreferencesRepository(this, lifecycleScope)
+        prefsRepository = KlaviaStorageProvider.preferencesRepository(this)
         storageGateway = KlaviaStorageProvider.storageGateway(this)
 
         setContent {
@@ -128,7 +127,7 @@ class SettingsActivity : ComponentActivity() {
                     settings = settings,
                     storageGateway = storageGateway,
                     onUpdateSettings = { transform ->
-                        lifecycleScope.launch { prefsRepository.update(transform) }
+                        prefsRepository.updateAsync(transform)
                     },
                 )
             }

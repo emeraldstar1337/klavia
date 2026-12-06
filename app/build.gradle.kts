@@ -38,8 +38,8 @@ android {
         applicationId = "dev.klavia.ime"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.0.2"
+        versionCode = 16
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -98,6 +98,10 @@ android {
     sourceSets["main"].assets.directories.add(
         layout.buildDirectory.get().dir("generated/klaviaAssets").asFile.absolutePath,
     )
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
 val dictCompilerClasspath by configurations.creating {

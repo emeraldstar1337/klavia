@@ -1,0 +1,5 @@
+- Fixed settings (AMOLED theme, auto-capitalization, etc.) resetting after phone reboots by storing DataStore directly in Device-Encrypted storage with automatic migration.
+- Fixed keyboard lag and touch freezes requiring Force Stop (self-healing pointer reset, ComposeView disposal, Compose stability config, lazy Room queries).
+- Fixed fast typing from a capital letter accidentally capitalizing the second letter ("ЕСли").
+- Accelerated Backspace hold-to-delete with smooth progression to whole-word deletion.
+- Fixed long words getting truncated in the suggestion strip with an adaptive scrollable suggestion bar.

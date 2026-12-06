@@ -2,6 +2,15 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.3] - 2026-12-06
+
+### Fixed
+- **Settings surviving phone reboots (Direct Boot DE storage):** Replaced the `preferencesDataStore` delegate (which unwrapped `DeviceProtectedStorageContext` back to Credential-Encrypted storage and reset AMOLED / Auto-Capitalize after reboots) with a process-wide `PreferenceDataStoreFactory` stored directly in Device-Encrypted storage, with automatic one-time migration from legacy v1.0.2 settings and immediate Shift reconciliation when Auto-Capitalize loads or toggles.
+- **No more keyboard freezes requiring Force Stop:** Fixed stuck touch-pointer state after cancelled gestures, Back edge swipes, or system IME dialogs; disposed superseded `ComposeView` compositions on repeated `onCreateInputView()`; added a Compose Compiler stability config for `:core-model` and `:engine` so keystrokes no longer recompose all 35 keys; eliminated per-focus Room DB churn; and added `onTrimMemory` emoji cache trimming.
+- **No more double-capitalized second letters (`ЕСли`):** Resolved letter casing from the authoritative live `ShiftState` inside `KlaviaInputController` and guarded against stale async `onUpdateSelection(0, 0, -1, -1)` events right after typing the first capital letter.
+- **Fast hold-to-delete on Backspace:** Replaced the flat 65ms repeat loop (which ran 7 Binder IPCs + full T9 per character) with an accelerating lightweight repeat curve (`42ms` → `24ms` → whole-word deletion at `85ms`) and a single reconciliation pass on finger lift.
+- **Full display of long words in suggestions:** Replaced rigid equal-width suggestion slots with an adaptive, horizontally scrollable strip and length-aware typography so long Russian and English words are never truncated to `перез…`.
+
 ## [1.0.2] - 2026-12-04
 
 ### Fixed

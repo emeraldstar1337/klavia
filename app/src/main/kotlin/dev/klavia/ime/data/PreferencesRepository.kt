@@ -1,14 +1,17 @@
 package dev.klavia.ime.data
 
 import android.content.Context
+import android.os.UserManager
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import dev.klavia.core.model.HapticStrength
 import dev.klavia.core.model.KeyCornerStyle
 import dev.klavia.core.model.KeyboardHeightPreset
@@ -18,34 +21,110 @@ import dev.klavia.core.model.OneHandedMode
 import dev.klavia.core.model.ThemeMode
 import dev.klavia.core.model.ThemePalette
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
 import java.io.IOException
-
-private val Context.klaviaDevicePrefsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "klavia_device_settings",
-)
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Stores non-sensitive keyboard settings in Device-Encrypted storage so Klavia
- * renders with user preferences immediately in Direct Boot (BFU lock screen).
+ * Stores non-sensitive keyboard settings genuinely inside Device-Encrypted (DE) storage
+ * (`/data/user_de/0/.../files/datastore/klavia_device_settings.preferences_pb`).
+ *
+ * Unlike `preferencesDataStore(...)` (which internally unwraps `thisRef.applicationContext`
+ * back to Credential-Encrypted storage and fails during Direct Boot after a reboot),
+ * building [PreferenceDataStoreFactory] directly against [Context.createDeviceProtectedStorageContext]
+ * guarantees settings survive reboots and remain readable/writable on the BFU lock screen.
  */
-class PreferencesRepository(
-    context: Context,
-    scope: CoroutineScope,
+class PreferencesRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val scope: CoroutineScope,
+    private val legacyCredentialFile: File? = null,
+    private val isUserUnlockedProvider: () -> Boolean = { true },
 ) {
-    private val deviceContext: Context = context.applicationContext.createDeviceProtectedStorageContext()
-    private val dataStore: DataStore<Preferences> = deviceContext.klaviaDevicePrefsDataStore
+    private val legacyMigrationAttempted = AtomicBoolean(false)
 
-    val settings: StateFlow<KlaviaSettings> = dataStore.data
+    /**
+     * Emits only real disk-backed settings read from [dataStore] (never the pre-load placeholder).
+     * Retries transient IO errors rather than terminating the upstream flow permanently.
+     */
+    val persistedSettings: Flow<KlaviaSettings> = dataStore.data
+        .retryWhen { cause, attempt ->
+            if (cause is IOException && attempt < 3) {
+                delay(150L * (attempt + 1))
+                true
+            } else {
+                false
+            }
+        }
         .catch { err ->
-            if (err is IOException) emit(androidx.datastore.preferences.core.emptyPreferences()) else throw err
+            if (err is IOException) emit(emptyPreferences()) else throw err
         }
         .map { prefs -> prefs.toSettings() }
+
+    val settings: StateFlow<KlaviaSettings> = persistedSettings
         .stateIn(scope, SharingStarted.Eagerly, KlaviaSettings())
+
+    /**
+     * One-time migration for devices that upgraded from v1.0.2 and rebooted straight into Direct Boot
+     * before Klavia ran while unlocked: copies legacy CE preferences into the live DE store if DE is still empty.
+     */
+    fun migrateLegacyOnUserUnlocked() {
+        val ceFile = legacyCredentialFile ?: return
+        if (!isUserUnlockedProvider()) return
+        if (!legacyMigrationAttempted.compareAndSet(false, true)) return
+
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                if (!ceFile.isFile || ceFile.length() == 0L) return@runCatching
+                val currentPrefs = dataStore.data.first()
+                if (currentPrefs.asMap().isNotEmpty()) return@runCatching
+
+                val tempScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                try {
+                    val legacyStore = PreferenceDataStoreFactory.create(
+                        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                        scope = tempScope,
+                        produceFile = { ceFile },
+                    )
+                    val legacyPrefs = legacyStore.data.first()
+                    if (legacyPrefs.asMap().isNotEmpty()) {
+                        dataStore.edit { dst ->
+                            if (dst.asMap().isEmpty()) {
+                                for ((k, v) in legacyPrefs.asMap()) {
+                                    @Suppress("UNCHECKED_CAST")
+                                    dst[k as Preferences.Key<Any>] = v
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    tempScope.cancel()
+                }
+            }
+        }
+    }
+
+    /**
+     * Fires a settings update on the repository's durable process-wide scope so toggling a switch
+     * and immediately closing SettingsActivity never cancels the disk write.
+     */
+    fun updateAsync(transform: (KlaviaSettings) -> KlaviaSettings) {
+        scope.launch {
+            runCatching { update(transform) }
+        }
+    }
 
     suspend fun update(transform: (KlaviaSettings) -> KlaviaSettings) {
         dataStore.edit { prefs ->
@@ -182,5 +261,66 @@ class PreferencesRepository(
         val BACKSPACE_SWIPE = booleanPreferencesKey("backspace_swipe")
         val CLIPBOARD_HISTORY = booleanPreferencesKey("clipboard_history")
         val CLIPBOARD_RETENTION_HOURS = intPreferencesKey("clipboard_retention_hours")
+    }
+
+    companion object {
+        private const val DATASTORE_RELATIVE_PATH = "datastore/klavia_device_settings.preferences_pb"
+
+        fun createForProcess(context: Context): PreferencesRepository {
+            val appContext = context.applicationContext
+            val deviceContext = appContext.createDeviceProtectedStorageContext()
+            val userManager = appContext.getSystemService(UserManager::class.java)
+            val isUnlocked = { userManager?.isUserUnlocked != false }
+
+            val deFile = File(deviceContext.filesDir, DATASTORE_RELATIVE_PATH)
+            val ceFile = runCatching { File(appContext.filesDir, DATASTORE_RELATIVE_PATH) }.getOrNull()
+
+            // Seamlessly copy v1.0.2 settings out of Credential-Encrypted storage into Device-Encrypted storage
+            // BEFORE DataStore opens the DE file whenever the device is unlocked.
+            if (isUnlocked() && ceFile != null) {
+                migrateLegacyFileIfNeeded(legacyCeFile = ceFile, targetDeFile = deFile)
+            }
+
+            val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = repoScope,
+                produceFile = {
+                    deFile.parentFile?.mkdirs()
+                    deFile
+                },
+            )
+            return PreferencesRepository(
+                dataStore = dataStore,
+                scope = repoScope,
+                legacyCredentialFile = ceFile,
+                isUserUnlockedProvider = isUnlocked,
+            )
+        }
+
+        internal fun migrateLegacyFileIfNeeded(legacyCeFile: File, targetDeFile: File): Boolean {
+            if (targetDeFile.isFile && targetDeFile.length() > 0L) return false
+            if (!legacyCeFile.isFile || legacyCeFile.length() == 0L) return false
+            if (legacyCeFile.absolutePath == targetDeFile.absolutePath) return false
+
+            return runCatching {
+                val parent = targetDeFile.parentFile ?: return@runCatching false
+                parent.mkdirs()
+                val tmp = File(parent, "${targetDeFile.name}.migrating")
+                legacyCeFile.inputStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
+                if (tmp.renameTo(targetDeFile)) {
+                    true
+                } else {
+                    tmp.copyTo(targetDeFile, overwrite = true)
+                    tmp.delete()
+                    true
+                }
+            }.getOrDefault(false)
+        }
     }
 }
