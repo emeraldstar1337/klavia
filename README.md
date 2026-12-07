@@ -14,7 +14,7 @@ An open-source, 100% offline Android keyboard built with Jetpack Compose and Mat
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-1F4E4B?style=flat-square)](app/build.gradle.kts)
 [![Network Permissions](https://img.shields.io/badge/INTERNET%20permission-None-2E7D5B?style=flat-square)](app/src/main/AndroidManifest.xml)
 
-[Download APK (v1.0.3)](https://github.com/emeraldstar1337/klavia/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
+[Download APK (v1.0.4)](https://github.com/emeraldstar1337/klavia/releases/latest) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Third-party licenses](THIRD_PARTY_LICENSES.md)
 
 </div>
 
@@ -38,7 +38,7 @@ Password fields and sign-in fields switch the keyboard into Incognito mode autom
 
 ## Features
 
-| Area | What ships in Klavia 1.0.3 |
+| Area | What ships in Klavia 1.0.4 |
 | --- | --- |
 | Design and themes | Material 3 Expressive (`material3:1.5.0`) with `MotionScheme.expressive()` springs, Google Sans typography, Dynamic Color on Android 12+, four built-in palettes (Sage, Terracotta, Violet, Ocean), custom accent color editor (swatches and Hue slider), pure `#000000` AMOLED dark mode, three key corner styles (28 dp capsules, 16 dp rounded, 10 dp compact), and a Material You monochrome launcher icon. |
 | Typing and prediction | Pure-Kotlin spatial T9 engine with 74,967 Russian words, 59,979 English words, and 40,000+ CSR-indexed bigrams per language; 2D touch-coordinate proximity scoring, bigram context seeding, missed-space splitting (`приветкак` -> `привет как`, `howare` -> `how are`), slang and laughter protection, session-only reject memory, and SHARK² glide typing. |
@@ -49,7 +49,7 @@ Password fields and sign-in fields switch the keyboard into Incognito mode autom
 
 ## Installation
 
-1. Download `Klavia-1.0.3.apk` from the [latest GitHub release](https://github.com/emeraldstar1337/klavia/releases/latest) and install it on Android 8.0 (API 26) or newer.
+1. Download `Klavia-1.0.4.apk` from the [latest GitHub release](https://github.com/emeraldstar1337/klavia/releases/latest) and install it on Android 8.0 (API 26) or newer.
 2. Open **Klavia** from your app drawer.
 3. Tap the system input settings button and turn on **Klavia**.
 4. Switch your active keyboard to **Klavia** using the input method picker.
