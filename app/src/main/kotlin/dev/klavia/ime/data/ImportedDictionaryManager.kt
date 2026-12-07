@@ -90,36 +90,49 @@ object ImportedDictionaryManager {
             targetFile.parentFile?.mkdirs()
             val tempFile = File(targetFile.parentFile, "${language.code}.kdict.tmp")
 
-            if (isBinaryKdict) {
-                resolver.openInputStream(uri)?.use { input ->
-                    tempFile.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@withContext DictionaryImportResult.Failure("Не удалось открыть файл")
-                // Validate binary structure before swapping into place
-                val validated = tempFile.inputStream().use { KdictReader.read(it) }
-                tempFile.renameTo(targetFile)
-                DictionaryImportResult.Success(
-                    ImportedDictInfo(language, validated.size, validated.bigramCount, targetFile.length()),
-                )
-            } else {
-                val parsed = resolver.openInputStream(uri)?.use { input ->
-                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
-                        parseTextWordlist(reader)
+            try {
+                if (isBinaryKdict) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        tempFile.outputStream().use { output -> input.copyTo(output) }
+                    } ?: return@withContext DictionaryImportResult.Failure("Не удалось открыть файл")
+                    // Validate binary structure before swapping into place
+                    val validated = tempFile.inputStream().use { KdictReader.read(it) }
+                    moveTempIntoPlace(tempFile, targetFile)
+                    DictionaryImportResult.Success(
+                        ImportedDictInfo(language, validated.size, validated.bigramCount, targetFile.length()),
+                    )
+                } else {
+                    val parsed = resolver.openInputStream(uri)?.use { input ->
+                        BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                            parseTextWordlist(reader)
+                        }
+                    } ?: return@withContext DictionaryImportResult.Failure("Не удалось прочитать текстовый словарь")
+
+                    if (parsed.words.isEmpty()) {
+                        return@withContext DictionaryImportResult.Failure("В файле не найдено подходящих слов (поддерживаются .kdict, AOSP .combined и списки частот .txt)")
                     }
-                } ?: return@withContext DictionaryImportResult.Failure("Не удалось прочитать текстовый словарь")
 
-                if (parsed.words.isEmpty()) {
-                    return@withContext DictionaryImportResult.Failure("В файле не найдено подходящих слов (поддерживаются .kdict, AOSP .combined и списки частот .txt)")
+                    writeBinaryKdict(language.code, parsed, tempFile)
+                    val validated = tempFile.inputStream().use { KdictReader.read(it) }
+                    moveTempIntoPlace(tempFile, targetFile)
+                    DictionaryImportResult.Success(
+                        ImportedDictInfo(language, validated.size, validated.bigramCount, targetFile.length()),
+                    )
                 }
-
-                writeBinaryKdict(language.code, parsed, tempFile)
-                val validated = tempFile.inputStream().use { KdictReader.read(it) }
-                tempFile.renameTo(targetFile)
-                DictionaryImportResult.Success(
-                    ImportedDictInfo(language, validated.size, validated.bigramCount, targetFile.length()),
-                )
+            } finally {
+                if (tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
             }
         }.getOrElse { err ->
             DictionaryImportResult.Failure("Ошибка импорта: ${err.message ?: "неверный формат"}")
+        }
+    }
+
+    private fun moveTempIntoPlace(tempFile: File, targetFile: File) {
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
         }
     }
 

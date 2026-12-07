@@ -1,5 +1,7 @@
 package dev.klavia.ime.ime
 
+import android.os.SystemClock
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -19,6 +21,8 @@ interface InputConnectionBridge {
 
 class AndroidInputConnectionBridge(
     private val inputConnectionProvider: () -> InputConnection?,
+    private val editorInfoProvider: () -> EditorInfo? = { null },
+    private val defaultEditorActionSender: (Boolean) -> Boolean = { false },
 ) : InputConnectionBridge {
 
     override fun commitText(text: CharSequence, newCursorPosition: Int) {
@@ -52,8 +56,7 @@ class AndroidInputConnectionBridge(
             if (deltaChars == 0) return
             val keyCode = if (deltaChars < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
             repeat(kotlin.math.abs(deltaChars)) {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                sendVirtualKey(ic, keyCode)
             }
         }
     }
@@ -61,24 +64,80 @@ class AndroidInputConnectionBridge(
     override fun performEditorAction(action: ImeActionType) {
         runCatching {
             val ic = inputConnectionProvider() ?: return
-            when (action) {
-                ImeActionType.SEND -> ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-                ImeActionType.SEARCH -> ic.performEditorAction(EditorInfo.IME_ACTION_SEARCH)
-                ImeActionType.DONE -> ic.performEditorAction(EditorInfo.IME_ACTION_DONE)
-                ImeActionType.NEXT, ImeActionType.GO -> ic.performEditorAction(EditorInfo.IME_ACTION_NEXT)
-                ImeActionType.ENTER -> {
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-                }
-            }
+            val info = editorInfoProvider()
+            dispatchEditorAction(
+                action = action,
+                customActionId = info?.actionId ?: 0,
+                noEnterAction = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0,
+                performAction = { code -> ic.performEditorAction(code) },
+                sendDefaultAction = { defaultEditorActionSender(true) },
+                sendEnterKey = { sendVirtualKey(ic, KeyEvent.KEYCODE_ENTER) },
+            )
         }
     }
 
     override fun sendBackspaceKeyEvent() {
         runCatching {
             val ic = inputConnectionProvider() ?: return
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            sendVirtualKey(ic, KeyEvent.KEYCODE_DEL)
+        }
+    }
+
+    private fun sendVirtualKey(ic: InputConnection, keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+        ic.sendKeyEvent(
+            KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags),
+        )
+        ic.sendKeyEvent(
+            KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags),
+        )
+    }
+
+    companion object {
+        /**
+         * Pure-JVM testable dispatch logic following AOSP LatinIME / Android IME contract:
+         * - Honors custom `EditorInfo.actionId` first when `IME_FLAG_NO_ENTER_ACTION` is clear.
+         * - Maps every `ImeActionType` to its exact `EditorInfo.IME_ACTION_*` (including `GO -> IME_ACTION_GO`,
+         *   fixing Chrome/Firefox/browser search & URL bars!).
+         * - Falls back to virtual `KEYCODE_ENTER` when `SEARCH`/`GO`/`SEND` returns false (WebViews & custom search inputs).
+         * - Sends virtual `KEYCODE_ENTER` directly for `ENTER` so both `OnKeyListener` and `OnEditorActionListener` fire.
+         */
+        internal fun dispatchEditorAction(
+            action: ImeActionType,
+            customActionId: Int,
+            noEnterAction: Boolean,
+            performAction: (Int) -> Boolean,
+            sendDefaultAction: () -> Boolean,
+            sendEnterKey: () -> Unit,
+        ) {
+            if (customActionId != 0 && !noEnterAction) {
+                if (!performAction(customActionId)) {
+                    sendEnterKey()
+                }
+                return
+            }
+
+            when (action) {
+                ImeActionType.SEND -> {
+                    if (!performAction(EditorInfo.IME_ACTION_SEND)) sendEnterKey()
+                }
+                ImeActionType.SEARCH -> {
+                    if (!performAction(EditorInfo.IME_ACTION_SEARCH)) sendEnterKey()
+                }
+                ImeActionType.GO -> {
+                    if (!performAction(EditorInfo.IME_ACTION_GO)) sendEnterKey()
+                }
+                ImeActionType.DONE -> {
+                    if (!performAction(EditorInfo.IME_ACTION_DONE)) sendDefaultAction()
+                }
+                ImeActionType.NEXT -> {
+                    if (!performAction(EditorInfo.IME_ACTION_NEXT)) sendDefaultAction()
+                }
+                ImeActionType.ENTER -> {
+                    sendEnterKey()
+                }
+            }
         }
     }
 }

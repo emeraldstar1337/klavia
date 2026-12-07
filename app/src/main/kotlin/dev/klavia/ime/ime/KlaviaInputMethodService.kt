@@ -138,7 +138,13 @@ class KlaviaInputMethodService :
                 prefsRepository.updateAsync { it.copy(activeLanguage = newLang) }
             },
         )
-        controller.attachBridge(AndroidInputConnectionBridge { currentInputConnection })
+        controller.attachBridge(
+            AndroidInputConnectionBridge(
+                inputConnectionProvider = { currentInputConnection },
+                editorInfoProvider = { currentInputEditorInfo },
+                defaultEditorActionSender = { fromEnterKey -> sendDefaultEditorAction(fromEnterKey) },
+            ),
+        )
 
         hapticController = HapticController(this)
         inlineAutofillHandler = InlineAutofillHandler(this)
@@ -413,7 +419,7 @@ class KlaviaInputMethodService :
         }
         clipboardMonitor.checkOnInputFocus()
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (nowElapsed - lastDictSyncElapsedMs >= 10_000L) {
+        if (nowElapsed - lastDictSyncElapsedMs >= 2_000L) {
             lastDictSyncElapsedMs = nowElapsed
             dictionaryRepository.syncEnabledLanguages(prefsRepository.settings.value.enabledLanguages)
         }

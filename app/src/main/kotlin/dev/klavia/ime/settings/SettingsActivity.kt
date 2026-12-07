@@ -765,7 +765,14 @@ private fun CustomColorPickerBlock(
             160f
         }
     }
-    var hue by remember(selectedArgb) { mutableFloatStateOf(initialHue) }
+    var hue by remember { mutableFloatStateOf(initialHue) }
+    var isDraggingSlider by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialHue) {
+        if (!isDraggingSlider) {
+            hue = initialHue
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -846,8 +853,12 @@ private fun CustomColorPickerBlock(
             Slider(
                 value = hue,
                 onValueChange = { nextHue ->
+                    isDraggingSlider = true
                     hue = nextHue
-                    val argb = KlaviaColorSchemes.hsvToColor(nextHue, 0.72f, 0.76f).toArgb().toLong() and 0xFFFFFFFFL
+                },
+                onValueChangeFinished = {
+                    isDraggingSlider = false
+                    val argb = KlaviaColorSchemes.hsvToColor(hue, 0.72f, 0.76f).toArgb().toLong() and 0xFFFFFFFFL
                     onSelectArgb(argb)
                 },
                 valueRange = 0f..360f,

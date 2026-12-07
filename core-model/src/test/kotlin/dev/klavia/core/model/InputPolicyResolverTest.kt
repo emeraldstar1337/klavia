@@ -189,5 +189,15 @@ class InputPolicyResolverTest {
         )
         assertEquals(PrivacyMode.NORMAL, mailSearch.policy.mode)
         assertTrue("Search bar mentioning email must NOT be misclassified as a login field", mailSearch.policy.allowSuggestions)
+
+        val browserGoSearch = InputPolicyResolver.resolve(
+            inputType = InputTypeFlags.TYPE_CLASS_TEXT,
+            imeOptions = ImeOptionFlags.IME_ACTION_GO,
+            manualIncognito = false,
+            hintText = "Поиск в почте",
+        )
+        assertEquals(PrivacyMode.NORMAL, browserGoSearch.policy.mode)
+        assertEquals(ImeActionType.GO, browserGoSearch.imeAction)
+        assertTrue(browserGoSearch.policy.allowSuggestions)
     }
 }

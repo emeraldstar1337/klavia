@@ -555,4 +555,37 @@ class KlaviaInputControllerTest {
         controller.onBackspaceRepeatFinished()
         assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
     }
+
+    @Test
+    fun commitDirectTextAndEnterNewlineUpdateShiftAndClearStaleSuggestions() {
+        val bridge = FakeInputBridge()
+        val controller = KlaviaInputController(
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
+            onSwitchSystemIme = {},
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = true))
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            ImeOptionFlags.IME_ACTION_NONE,
+        )
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // Pasting mid-sentence text must drop stale ShiftState.ONCE and clear suggestions
+        controller.onCommitDirectText("привет ")
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+        assertTrue(controller.uiState.value.suggestions.isEmpty())
+
+        // Pasting sentence-ending text must activate ShiftState.ONCE
+        controller.onCommitDirectText("мир. ")
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // Pressing ENTER in a multiline editor (simulated newline commit) must re-activate ShiftState.ONCE
+        controller.onKeyTap(KeyAction.Character("д"))
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+        bridge.commitText("\n")
+        controller.onKeyTap(KeyAction.ImeAction(ImeActionType.ENTER))
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+    }
 }

@@ -8,7 +8,7 @@ import dev.klavia.core.model.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -29,7 +29,8 @@ class PreferencesRepositoryTest {
         val deFile = File(tempFolder.newFolder("de_storage"), "klavia_device_settings.preferences_pb")
 
         // Session 1: User toggles AMOLED black, disables auto-capitalize, picks custom accent & dark theme
-        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val job1 = SupervisorJob()
+        val scope1 = CoroutineScope(job1 + Dispatchers.IO)
         try {
             val store1 = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
@@ -51,11 +52,12 @@ class PreferencesRepositoryTest {
             assertTrue(saved1.amoledBlack)
             assertFalse(saved1.autoCapitalize)
         } finally {
-            scope1.cancel()
+            job1.cancelAndJoin()
         }
 
         // Session 2 (after reboot): brand-new DataStore + PreferencesRepository reads exact persisted DE file
-        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val job2 = SupervisorJob()
+        val scope2 = CoroutineScope(job2 + Dispatchers.IO)
         try {
             val store2 = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
@@ -71,7 +73,7 @@ class PreferencesRepositoryTest {
             assertFalse(restored.expandPrimarySuggestion)
             assertEquals(KeyboardLanguage.EN, restored.activeLanguage)
         } finally {
-            scope2.cancel()
+            job2.cancelAndJoin()
         }
     }
 
@@ -81,13 +83,14 @@ class PreferencesRepositoryTest {
         val deFile = File(tempFolder.newFolder("de_storage"), "klavia_device_settings.preferences_pb")
 
         // Populate legacy CE file (as v1.0.2 wrote via preferencesDataStore delegate)
-        val ceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val ceJob = SupervisorJob()
+        val ceScope = CoroutineScope(ceJob + Dispatchers.IO)
         try {
             val ceStore = PreferenceDataStoreFactory.create(scope = ceScope, produceFile = { ceFile })
             val ceRepo = PreferencesRepository(dataStore = ceStore, scope = ceScope)
             ceRepo.update { it.copy(amoledBlack = true, autoCapitalize = false) }
         } finally {
-            ceScope.cancel()
+            ceJob.cancelAndJoin()
         }
 
         // First migration copies CE -> DE
@@ -97,7 +100,8 @@ class PreferencesRepositoryTest {
         // Second migration must NOT overwrite existing DE file
         assertFalse(PreferencesRepository.migrateLegacyFileIfNeeded(ceFile, deFile))
 
-        val deScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val deJob = SupervisorJob()
+        val deScope = CoroutineScope(deJob + Dispatchers.IO)
         try {
             val deStore = PreferenceDataStoreFactory.create(scope = deScope, produceFile = { deFile })
             val deRepo = PreferencesRepository(dataStore = deStore, scope = deScope)
@@ -105,7 +109,7 @@ class PreferencesRepositoryTest {
             assertTrue(loaded.amoledBlack)
             assertFalse(loaded.autoCapitalize)
         } finally {
-            deScope.cancel()
+            deJob.cancelAndJoin()
         }
     }
 }

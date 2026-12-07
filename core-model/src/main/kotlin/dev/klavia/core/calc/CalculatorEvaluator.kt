@@ -113,6 +113,7 @@ object CalculatorEvaluator {
                 ch in OPERATOR_CHARS && ch != '%' && compactFinal[idx - 1] != '('
             }
         if (!stillHasOp) return null
+        if (!endsWithEquals && looksLikeDateOrPhoneOrCode(finalExprToEval)) return null
 
         val result = evaluate(finalExprToEval) ?: return null
         if (result == compactFinal) return null
@@ -122,6 +123,41 @@ object CalculatorEvaluator {
             result = result,
             endsWithEquals = endsWithEquals,
         )
+    }
+
+    /**
+     * Avoids firing inline calculator chips on dates (`2026-12-07`, `07/12/2026`),
+     * phone numbers (`8-999-123-45-67`, `+7-999-123-45-67`), and zero-padded codes (`04-05`).
+     * Explicit trailing `=` (e.g. `100-20-30=`) still evaluates normally.
+     */
+    private fun looksLikeDateOrPhoneOrCode(expr: String): Boolean {
+        // 1. Multi-digit integer token with a leading zero (e.g. "07", "01", "004" — NOT "0", "0.5", "0,5")
+        var i = 0
+        while (i < expr.length) {
+            if (expr[i] in '0'..'9') {
+                val start = i
+                while (i < expr.length && expr[i] in '0'..'9') i++
+                val isDecimalFraction = start > 0 && (expr[start - 1] == '.' || expr[start - 1] == ',')
+                if (!isDecimalFraction && (i - start) >= 2 && expr[start] == '0') {
+                    return true
+                }
+            } else {
+                i++
+            }
+        }
+        // 2. Unspaced chains of 2+ hyphens or 2+ slashes (dates like 2026-12-7, 12/4/2026, phones like 8-916-555-35-35)
+        if (' ' !in expr) {
+            val hyphenCount = expr.count { it == '-' }
+            val slashCount = expr.count { it == '/' }
+            val hasOnlyHyphensAndLeadingPlus = hyphenCount >= 2 &&
+                expr.all { it in '0'..'9' || it == '-' || it == '+' } &&
+                expr.indexOf('+') <= 0
+            val hasOnlySlashes = slashCount >= 2 && expr.all { it in '0'..'9' || it == '/' }
+            if (hasOnlyHyphensAndLeadingPlus || hasOnlySlashes) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun trimBeforeSpaceSeparatedNumber(expr: String): String {

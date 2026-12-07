@@ -36,15 +36,26 @@ class Shark2GlideDecoder(
     )
 
     private class LanguageTemplateIndex(
+        val dictionary: StaticDictionary,
         val buckets: Map<Int, List<WordTemplate>>,
     )
 
     private val indexCache = ConcurrentHashMap<KeyboardLanguage, LanguageTemplateIndex>()
 
+    private fun indexFor(language: KeyboardLanguage, dict: StaticDictionary, geometry: LayoutGeometry): LanguageTemplateIndex {
+        val existing = indexCache[language]
+        if (existing != null && existing.dictionary === dict) {
+            return existing
+        }
+        return indexCache.compute(language) { _, current ->
+            if (current != null && current.dictionary === dict) current else buildIndex(dict, geometry)
+        }!!
+    }
+
     /** Pre-warms template buckets atomically on a background thread. */
     fun warmUp(language: KeyboardLanguage, geometry: LayoutGeometry) {
         val dict = dictionaryRepository.dictionaryFor(language) ?: return
-        indexCache.computeIfAbsent(language) { buildIndex(dict, geometry) }
+        indexFor(language, dict, geometry)
     }
 
     override fun decode(
@@ -58,7 +69,7 @@ class Shark2GlideDecoder(
     ): List<SuggestionCandidate> {
         if (points.size < 2) return emptyList()
         val dict = dictionaryRepository.dictionaryFor(language) ?: return emptyList()
-        val index = indexCache.computeIfAbsent(language) { buildIndex(dict, geometry) }
+        val index = indexFor(language, dict, geometry)
 
         val userResampled = resampleAndNormalize(points) ?: return emptyList()
         val startKeys = geometry.nearestKeys(points.first(), k = 4)
@@ -145,7 +156,7 @@ class Shark2GlideDecoder(
             val tpl = buildWordTemplate(id, folded, geometry) ?: continue
             map.getOrPut(bucketKey(first, last)) { ArrayList(16) }.add(tpl)
         }
-        return LanguageTemplateIndex(map)
+        return LanguageTemplateIndex(dictionary = dict, buckets = map)
     }
 
     private fun buildWordTemplate(wordId: Int, foldedWord: String, geometry: LayoutGeometry): WordTemplate? {

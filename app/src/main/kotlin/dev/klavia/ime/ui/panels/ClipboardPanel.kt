@@ -197,7 +197,7 @@ fun ClipboardPanel(
                 )
             }
 
-            if (!isDirectBootLocked && items.any { !it.isPinned }) {
+            if (!isDirectBootLocked && !isIncognito && visibleItems.any { !it.isPinned }) {
                 Row(
                     modifier = Modifier
                         .height(38.dp)

@@ -1,0 +1,5 @@
+- Fixed Enter/Go/Search key doing nothing in browser address bars and search fields (sent IME_ACTION_GO instead of IME_ACTION_NEXT, honored custom actionId, added virtual KEYCODE_ENTER fallback with proper flags).
+- Prevented false-positive inline calculator suggestions on dates (2026-12-07) and phone numbers (8-999-123-45-67).
+- Fixed Shift & stale suggestion updates after multiline Enter, clipboard paste, and emoji insertion.
+- Fixed potential SHARK² glide crash after importing or deleting a custom dictionary, and smoothed color slider dragging in Settings.
+- Hid unpinned "Clear" button in Incognito clipboard panel and prevented search bars mentioning mail/login from entering Incognito.

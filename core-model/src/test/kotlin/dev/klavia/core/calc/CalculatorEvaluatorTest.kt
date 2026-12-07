@@ -57,5 +57,17 @@ class CalculatorEvaluatorTest {
         assertNull(CalculatorEvaluator.detectTrailingExpression("50/0"))
         assertNull(CalculatorEvaluator.detectTrailingExpression("50*"))
         assertNull(CalculatorEvaluator.detectTrailingExpression("привет"))
+
+        // Must NOT false-positive on dates, phone numbers, or zero-padded codes
+        assertNull(CalculatorEvaluator.detectTrailingExpression("2026-12-07"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("07/12/2026"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("8-999-123-45-67"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("+7-916-555-35-35"))
+        assertNull(CalculatorEvaluator.detectTrailingExpression("04-05"))
+
+        // Explicit trailing '=' or decimal numbers starting with 0. / 0, STILL evaluate normally
+        assertEquals(InlineMathMatch("100-20-30=", "50", true), CalculatorEvaluator.detectTrailingExpression("100-20-30="))
+        assertEquals(InlineMathMatch("0.5+0.5", "1", false), CalculatorEvaluator.detectTrailingExpression("0.5+0.5"))
+        assertEquals(InlineMathMatch("0,5+0,5", "1", false), CalculatorEvaluator.detectTrailingExpression("0,5+0,5"))
     }
 }

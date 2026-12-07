@@ -101,8 +101,9 @@ object InputPolicyResolver {
 
         val noPersonalizedLearning =
             (imeOptions and ImeOptionFlags.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
-        val isSearchAction =
-            (imeOptions and ImeOptionFlags.IME_MASK_ACTION) == ImeOptionFlags.IME_ACTION_SEARCH
+        val imeActionFlag = imeOptions and ImeOptionFlags.IME_MASK_ACTION
+        val isSearchOrGoAction =
+            imeActionFlag == ImeOptionFlags.IME_ACTION_SEARCH || imeActionFlag == ImeOptionFlags.IME_ACTION_GO
 
         val fieldContext = when {
             inputClass == InputTypeFlags.TYPE_CLASS_TEXT &&
@@ -114,7 +115,8 @@ object InputPolicyResolver {
         }
 
         val lowerHint = hintText?.lowercase().orEmpty()
-        val isLoginField = !isSearchAction && (
+        val isSearchHint = "поиск" in lowerHint || "search" in lowerHint
+        val isLoginField = !isSearchOrGoAction && !isSearchHint && (
             fieldContext == FieldContext.EMAIL ||
                 (lowerHint.isNotEmpty() && loginHintKeywords.any { it in lowerHint }) ||
                 autofillHints.any { it.lowercase() in loginAutofillHints }

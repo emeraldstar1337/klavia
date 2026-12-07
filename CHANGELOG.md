@@ -2,6 +2,15 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.4] - 2026-12-07
+
+### Fixed
+- **Enter / Search / Go button in browser & search bars:** Fixed `ImeActionType.GO` mistakenly sending `IME_ACTION_NEXT` instead of `EditorInfo.IME_ACTION_GO` (breaking Chrome, Firefox, Yandex, and Edge address/search bars), honored custom `EditorInfo.actionId`, added virtual `KEYCODE_ENTER` fallback when `SEARCH`/`GO`/`SEND` returns `false`, and upgraded all soft key events (`ENTER`, `DEL`, `DPAD_LEFT`/`RIGHT`) to use proper `SystemClock.uptimeMillis()`, `KeyCharacterMap.VIRTUAL_KEYBOARD`, and `FLAG_SOFT_KEYBOARD | FLAG_KEEP_TOUCH_MODE`.
+- **Auto-cap & suggestion cleanup on Enter newline, Clipboard paste & Emoji:** Pressing Enter in multiline editors now re-triggers auto-capitalization for the new line; pasting text or tapping an emoji clears stale suggestions and updates Shift state; attached-stem suggestion taps verify text before cursor before deleting.
+- **No false-positive inline math on dates & phone numbers:** Stopped `CalculatorEvaluator` from firing math chips on ISO dates (`2026-12-07`), slashed dates (`07/12/2026`), phone numbers (`8-999-123-45-67`, `+7-916-555-35-35`), and zero-padded codes (`04-05`), while keeping explicit `=` expressions (`100-20-30=`) and decimals (`0.5+0.5`) working.
+- **Glide crash fix on dictionary import/replacement:** Invalidated `Shark2GlideDecoder`'s cached template index whenever the underlying `StaticDictionary` instance changes (preventing `ArrayIndexOutOfBoundsException` when switching to a smaller custom dictionary), cleaned up orphan `.kdict.tmp` files on import failure, and reduced dictionary re-sync delay to 2 s.
+- **Settings color slider & UI polish:** Stopped `CustomColorPickerBlock`'s hue slider from writing DataStore 60 times/sec mid-drag (now persists cleanly in `onValueChangeFinished`), exempted `IME_ACTION_GO` and search-hint bars from login/Incognito misclassification, and hid the Clipboard panel's "Очистить" button in Incognito mode.
+
 ## [1.0.3] - 2026-12-06
 
 ### Fixed

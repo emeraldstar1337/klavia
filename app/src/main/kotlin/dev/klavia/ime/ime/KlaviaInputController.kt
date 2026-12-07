@@ -405,8 +405,29 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        attachedStemWord = ""
+        hasCachedPreviousWord = false
+        cachedPreviousWord = null
         composingTouches.clear()
         bridge?.commitText(text, 1)
+        val state = _uiState.value
+        val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShift(state.layer)
+        }
+        _uiState.update {
+            it.copy(
+                shiftState = nextShift,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                layout = if (nextShift != it.shiftState) {
+                    rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                } else {
+                    it.layout
+                },
+            )
+        }
         refreshInlineMath()
     }
 
@@ -602,12 +623,19 @@ class KlaviaInputController(
                 attachedStemWord = ""
             }
             attachedStemWord.isNotEmpty() -> {
-                val len = attachedStemWord.length
+                val stem = attachedStemWord
+                val len = stem.length
                 attachedStemWord = ""
-                ic.deleteSurroundingText(len, 0)
-                val after = ic.getTextAfterCursor(1)
-                val trailingSpace = if (after.isNotEmpty() && after[0].isWhitespace()) "" else " "
-                ic.commitText(candidate.word + trailingSpace, 1)
+                if (ic.getTextBeforeCursor(len) == stem) {
+                    ic.deleteSurroundingText(len, 0)
+                    val after = ic.getTextAfterCursor(1)
+                    val trailingSpace = if (after.isNotEmpty() && after[0].isWhitespace()) "" else " "
+                    ic.commitText(candidate.word + trailingSpace, 1)
+                } else {
+                    val before = ic.getTextBeforeCursor(1)
+                    val prefixSpace = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                    ic.commitText(prefixSpace + candidate.word + " ", 1)
+                }
                 lastAutoCorrection = null
                 lastGlidedWord = null
             }
@@ -1110,9 +1138,32 @@ class KlaviaInputController(
         commitComposingVerbatim()
         lastAutoCorrection = null
         lastGlidedWord = null
+        attachedStemWord = ""
+        hasCachedPreviousWord = false
+        cachedPreviousWord = null
+        lastSpaceTapMs = 0L
         composingTouches.clear()
         bridge?.performEditorAction(actionType)
-        _uiState.update { it.copy(composingWord = "", suggestions = emptyList(), inlineMath = null) }
+        val state = _uiState.value
+        val nextShift = when {
+            state.shiftState == ShiftState.CAPS_LOCK -> ShiftState.CAPS_LOCK
+            actionType == ImeActionType.ENTER -> computeAutoCapShift(state.layer)
+            else -> state.shiftState
+        }
+        _uiState.update {
+            it.copy(
+                composingWord = "",
+                shiftState = nextShift,
+                suggestions = emptyList(),
+                shouldAutoCorrect = false,
+                inlineMath = null,
+                layout = if (nextShift != it.shiftState) {
+                    rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                } else {
+                    it.layout
+                },
+            )
+        }
     }
 
     private fun commitComposingVerbatim() {
