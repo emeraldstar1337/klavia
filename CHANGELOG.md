@@ -2,6 +2,14 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.5] - 2026-12-17
+
+### Fixed
+- **Large clipboard text no longer truncates at 4,000 chars:** Raised the quick-paste suggestion chip cap from 4,000 to 500,000 chars and SQLite clipboard history per-item cap to 200,000 chars (safely below Android's 2 MB `CursorWindow` limit), added multi-item `ClipData` text assembly, chunked large pastes in surrogate-pair-safe 16,384-char batches inside `beginBatchEdit`/`endBatchEdit` (preventing Binder `TransactionTooLargeException`), and bounded clipboard previews to 180–240 chars so huge clips never stall UI frames while still pasting the entire text on tap.
+- **No more swallowed Spacebar or Numpad digits during fast two-thumb typing:** Added `KeyVisualRole.SPACE` and `KeyVisualRole.NUMPAD_DIGIT` to multi-touch rollover commit handling in `KeyboardTouchOverlay` and cancelled pending long-press timers if a finger drifts far off a non-letter key.
+- **Complete 1-tap Backspace deletion of complex emojis:** Upgraded `lastGraphemeLength` and expanded lookback from 8 to 24 UTF-16 code units so ZWJ families (`👨‍👩‍👧‍👦`), regional flag pairs (`🇷🇺` next to `🇺🇸`), keycaps (`1️⃣`), rainbow/tag flags (`🏳️‍🌈`, `🏴󠁧󠁢󠁥󠁮󠁧󠁿`), skin tones, and combining marks delete cleanly in one tap without leaving broken fragments.
+- **Auto-capitalization restores cleanly after backspacing to start of sentence:** Recomputed `ShiftState` when backspacing the last character of a composing word, undoing a glided word, or deleting words via Backspace swipe.
+
 ## [1.0.4] - 2026-12-07
 
 ### Fixed

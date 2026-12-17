@@ -358,16 +358,24 @@ fun KeyboardGridWithGestures(
 
                                         val hit = hitBoxRegistry.hitTest(pos, maxGapPx)
                                         if (hit != null) {
-                                            // Multi-touch rollover (including Shift+letter chords): commit previous held key
+                                            // Multi-touch rollover (including Shift+letter, Space+letter, and fast Numpad chords):
+                                            // commit previous held key so fast two-thumb typing never swallows Spaces or digits.
                                             if (primaryPointerId != null && primaryPointerId != id && activeMode == GestureMode.TAP) {
                                                 val prevBox = startBox
                                                 if (prevBox != null &&
                                                     (prevBox.key.role == KeyVisualRole.LETTER ||
                                                         prevBox.key.role == KeyVisualRole.SHIFT_TOGGLE ||
-                                                        prevBox.key.role == KeyVisualRole.MODIFIER)
+                                                        prevBox.key.role == KeyVisualRole.MODIFIER ||
+                                                        prevBox.key.role == KeyVisualRole.SPACE ||
+                                                        prevBox.key.role == KeyVisualRole.NUMPAD_DIGIT)
                                                 ) {
                                                     cancelTimers()
-                                                    latestOnKeyTap(prevBox.key.action, toNormalizedTouchPoint(startPos))
+                                                    val prevTp = if (prevBox.key.role == KeyVisualRole.LETTER) {
+                                                        toNormalizedTouchPoint(startPos)
+                                                    } else {
+                                                        null
+                                                    }
+                                                    latestOnKeyTap(prevBox.key.action, prevTp)
                                                     pressedKeyIds.remove(primaryPointerId)
                                                 }
                                             }
@@ -524,6 +532,11 @@ fun KeyboardGridWithGestures(
                                                                 glideTrailPoints.add(pos)
                                                                 scope.launch { glideAlpha.snapTo(1f) }
                                                             }
+                                                        }
+                                                        moved > touchSlopPx * 2.2f -> {
+                                                            // Cancel pending long-press if finger drifted well off the pressed key
+                                                            longPressJob?.cancel()
+                                                            longPressJob = null
                                                         }
                                                     }
                                                 }

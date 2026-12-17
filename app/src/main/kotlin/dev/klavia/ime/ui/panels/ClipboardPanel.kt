@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.klavia.ime.R
 import dev.klavia.ime.data.ClipboardItemModel
+import dev.klavia.ime.ime.ClipboardSuggestion
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -121,6 +122,9 @@ fun ClipboardPanel(
                         key = { it.id },
                         contentType = { "clip" },
                     ) { item ->
+                        val previewText = androidx.compose.runtime.remember(item.id, item.text.length) {
+                            ClipboardSuggestion.buildPreview(item.text, maxChars = 240)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -132,7 +136,7 @@ fun ClipboardPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = item.text,
+                                text = previewText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (item.isPinned) colors.onSecondaryContainer else colors.onSurface,
                                 maxLines = 2,

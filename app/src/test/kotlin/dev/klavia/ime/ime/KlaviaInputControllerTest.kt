@@ -588,4 +588,102 @@ class KlaviaInputControllerTest {
         controller.onKeyTap(KeyAction.ImeAction(ImeActionType.ENTER))
         assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
     }
+
+    @Test
+    fun largeClipboardPasteOver4000CharsCommitsFullTextWithoutTruncationAndPreviewsFast() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        val largeText = ("Большой скопированный абзац текста с эмодзи 🔥 и переносами\n").repeat(450)
+        assertTrue("Test payload must exceed old 4000-char cap", largeText.length > 25_000)
+
+        val suggestion = ClipboardSuggestion(text = largeText, isSensitive = false, timestampMs = 1000L)
+        assertTrue("Preview must stay bounded for fast UI rendering", suggestion.displayPreview.length <= 180)
+        assertTrue(suggestion.displayPreview.startsWith("Большой скопированный"))
+
+        controller.onCommitDirectText(suggestion.text)
+        assertEquals(largeText.length, bridge.fullText.length)
+        assertEquals(largeText, bridge.fullText)
+    }
+
+    @Test
+    fun backspaceDeletesComplexGraphemeEmojisInSingleTap() {
+        val bridge = FakeInputBridge()
+        val controller = createController(bridge)
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_NONE)
+
+        // ZWJ family emoji (11 UTF-16 code units)
+        bridge.commitText("а👨‍👩‍👧‍👦")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а", bridge.fullText)
+
+        // Two Regional Indicator flags in a row: must delete ONLY the last flag 🇷🇺
+        bridge.commitText("🇺🇸🇷🇺")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а🇺🇸", bridge.fullText)
+
+        // Keycap sequence 1️⃣ (3 UTF-16 code units)
+        bridge.commitText("1️⃣")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а🇺🇸", bridge.fullText)
+
+        // Rainbow flag 🏳️‍🌈 (6 UTF-16 code units) & skin tone 👍🏽 (4 UTF-16 code units)
+        bridge.commitText("🏳️‍🌈👍🏽")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а🇺🇸🏳️‍🌈", bridge.fullText)
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а🇺🇸", bridge.fullText)
+
+        // Tag-sequence flag 🏴󠁧󠁢󠁥󠁮󠁧󠁿 (14 UTF-16 code units)
+        bridge.commitText("🏴󠁧󠁢󠁥󠁮󠁧󠁿")
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("а🇺🇸", bridge.fullText)
+    }
+
+    @Test
+    fun backspacingFirstLetterOrUndoingGlideOrSwipeDeletingRestoresAutoCapShift() {
+        val bridge = FakeInputBridge()
+        val controller = KlaviaInputController(
+            suggestionEngine = StubSuggestionEngine(),
+            glideDecoder = StubGlideDecoder(),
+            onSwitchSystemIme = {},
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = true))
+        controller.onStartInput(
+            InputTypeFlags.TYPE_CLASS_TEXT or InputTypeFlags.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            ImeOptionFlags.IME_ACTION_SEND,
+        )
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // 1. Typo on first letter -> Backspace empties composing word -> ShiftState.ONCE restored
+        controller.onKeyTap(KeyAction.Character("О"))
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("", bridge.fullText)
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // 2. Glide word on empty field -> 1-tap Backspace undoes it -> ShiftState.ONCE restored
+        val ruGeo = LayoutGeometry.fromLayout(
+            KeyboardLayoutBuilder.build(
+                KeyboardLanguage.RU, KeyboardLayer.LETTERS, ShiftState.OFF,
+                false, ImeActionType.ENTER, FieldContext.NORMAL,
+            ),
+        )
+        controller.onGlideComplete(listOf(GlidePoint(0.1f, 0.2f), GlidePoint(0.8f, 0.5f)), ruGeo)
+        assertEquals("Спасибо", bridge.fullText)
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("", bridge.fullText)
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+
+        // 3. Swipe left from Backspace back to empty field -> ShiftState.ONCE restored
+        bridge.commitText("Привет")
+        controller.onUpdateSelection(6, 6, -1, -1)
+        assertEquals(ShiftState.OFF, controller.uiState.value.shiftState)
+        controller.onBackspaceSwipeDeleteWord()
+        assertEquals("", bridge.fullText)
+        assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
+    }
 }

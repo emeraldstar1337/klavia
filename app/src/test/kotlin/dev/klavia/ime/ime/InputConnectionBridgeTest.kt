@@ -119,4 +119,25 @@ class InputConnectionBridgeTest {
         assertEquals(2, defaultCount)
         assertEquals(0, enterCount)
     }
+
+    @Test
+    fun chunkTextSafelySplitsLargePastesWithoutBreakingSurrogatePairs() {
+        // Place a surrogate-pair emoji right across the chunk boundary (index 15..16 for chunk size 16)
+        val boundaryText = "a".repeat(15) + "😀" + "b".repeat(14) + "👨‍👩‍👧‍👦" + "c".repeat(20)
+        val smallChunks = AndroidInputConnectionBridge.chunkTextSafely(boundaryText, maxChunkChars = 16)
+        assertTrue("Expected multiple chunks", smallChunks.size > 2)
+        for (chunk in smallChunks) {
+            assertTrue("Chunk must not exceed limit", chunk.length <= 16)
+            assertTrue("Chunk must not end on lone high surrogate", !Character.isHighSurrogate(chunk.last()))
+            assertTrue("Chunk must not start on lone low surrogate", !Character.isLowSurrogate(chunk.first()))
+        }
+        assertEquals(boundaryText, smallChunks.joinToString(""))
+
+        // Verify a 50,000-character paste splits into default 16k Binder-safe chunks without losing a single char
+        val largeText = ("Длинный текст для проверки буфера обмена 🚀\n").repeat(1200)
+        assertTrue(largeText.length > 50_000)
+        val largeChunks = AndroidInputConnectionBridge.chunkTextSafely(largeText)
+        assertTrue(largeChunks.size >= 4)
+        assertEquals(largeText, largeChunks.joinToString(""))
+    }
 }

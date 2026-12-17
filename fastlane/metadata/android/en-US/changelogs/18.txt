@@ -1,0 +1,4 @@
+- Fixed large copied texts getting truncated at 4,000 characters: raised clipboard chip cap to 500,000 chars and history cap to 200,000 chars, chunked large pastes in 16k batches to avoid Binder TransactionTooLargeException, and bounded previews so large clips never freeze UI.
+- Fixed fast two-thumb typing swallowing Spacebar or Numpad digits on rollover.
+- Fixed Backspace leaving broken fragments on complex emojis (ZWJ families, flags like 🇷🇺, keycaps like 1️⃣, tag flags).
+- Restored Auto-Capitalization cleanly when backspacing the first letter of a sentence, undoing a glided word, or swipe-deleting back to the start.

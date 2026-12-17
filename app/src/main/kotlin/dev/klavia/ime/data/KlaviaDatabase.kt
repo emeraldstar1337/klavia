@@ -113,7 +113,11 @@ class RoomPersonalStore(
 ) : PersonalStore {
 
     override suspend fun insertClipboardItem(text: String, nowMs: Long, maxItems: Int, retentionHours: Int) {
-        val trimmed = text.take(4000)
+        val trimmed = if (text.length > MAX_STORED_CLIP_CHARS) {
+            text.substring(0, MAX_STORED_CLIP_CHARS)
+        } else {
+            text
+        }
         if (trimmed.isBlank()) return
         db.clipboardDao().deleteUnpinnedDuplicates(trimmed)
         db.clipboardDao().insert(ClipboardItemEntity(text = trimmed, createdAtMs = nowMs, isPinned = false))
@@ -149,4 +153,9 @@ class RoomPersonalStore(
 
     override suspend fun getRecentEmojis(limit: Int): List<String> =
         db.recentEmojiDao().getRecent(limit)
+
+    companion object {
+        // 200k chars (~200-400 KB UTF-8): 50x bigger than the old 4k limit while safely below SQLite's 2 MB CursorWindow
+        internal const val MAX_STORED_CLIP_CHARS = 200_000
+    }
 }

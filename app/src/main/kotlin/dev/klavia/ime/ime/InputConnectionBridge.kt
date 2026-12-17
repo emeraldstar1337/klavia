@@ -26,7 +26,23 @@ class AndroidInputConnectionBridge(
 ) : InputConnectionBridge {
 
     override fun commitText(text: CharSequence, newCursorPosition: Int) {
-        runCatching { inputConnectionProvider()?.commitText(text, newCursorPosition) }
+        runCatching {
+            val ic = inputConnectionProvider() ?: return
+            if (text.length <= COMMIT_CHUNK_CHARS) {
+                ic.commitText(text, newCursorPosition)
+                return
+            }
+            // Chunk large pastes inside a batch edit so Binder IPC never hits TransactionTooLargeException
+            val chunks = chunkTextSafely(text, COMMIT_CHUNK_CHARS)
+            ic.beginBatchEdit()
+            try {
+                for (chunk in chunks) {
+                    ic.commitText(chunk, 1)
+                }
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
     }
 
     override fun setComposingText(text: CharSequence, newCursorPosition: Int) {
@@ -95,6 +111,28 @@ class AndroidInputConnectionBridge(
     }
 
     companion object {
+        internal const val COMMIT_CHUNK_CHARS = 16_384
+
+        /**
+         * Splits large text into Binder-safe slices without ever breaking a UTF-16 surrogate pair.
+         */
+        internal fun chunkTextSafely(text: CharSequence, maxChunkChars: Int = COMMIT_CHUNK_CHARS): List<CharSequence> {
+            val limit = maxChunkChars.coerceAtLeast(2)
+            if (text.length <= limit) return listOf(text)
+            val result = ArrayList<CharSequence>((text.length / limit) + 1)
+            var start = 0
+            while (start < text.length) {
+                var end = (start + limit).coerceAtMost(text.length)
+                if (end < text.length && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) {
+                    end--
+                }
+                if (end <= start) end = (start + 1).coerceAtMost(text.length)
+                result.add(text.subSequence(start, end))
+                start = end
+            }
+            return result
+        }
+
         /**
          * Pure-JVM testable dispatch logic following AOSP LatinIME / Android IME contract:
          * - Honors custom `EditorInfo.actionId` first when `IME_FLAG_NO_ENTER_ACTION` is clear.

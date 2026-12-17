@@ -21,12 +21,21 @@ data class ClipboardSuggestion(
     val isSensitive: Boolean,
     val timestampMs: Long,
 ) {
-    val displayPreview: String
-        get() = if (isSensitive) {
-            "••••••••"
-        } else {
-            text.replace(Regex("\\s+"), " ").trim()
+    // Computed once on a bounded prefix so 100k+ char clipboard entries never stall Compose frames
+    val displayPreview: String = if (isSensitive) {
+        "••••••••"
+    } else {
+        buildPreview(text, maxChars = 180)
+    }
+
+    companion object {
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        fun buildPreview(raw: String, maxChars: Int = 180): String {
+            val slice = if (raw.length > maxChars) raw.substring(0, maxChars) else raw
+            return WHITESPACE_REGEX.replace(slice, " ").trim()
         }
+    }
 }
 
 /**
@@ -122,24 +131,41 @@ class ClipboardMonitor(
             false
         }
 
-        // Read direct plain text ONLY (never coerceToText which opens ContentResolver URIs for screenshots/files)
-        val rawText = if (clip.itemCount > 0) {
+        // Read direct plain text ONLY (never coerceToText which opens ContentResolver URIs for screenshots/files).
+        // Concatenate multi-item clips cleanly when apps populate more than one text item.
+        val rawText = if (clip.itemCount == 1) {
             runCatching { clip.getItemAt(0)?.text?.toString() }.getOrNull()
+        } else if (clip.itemCount > 1) {
+            runCatching {
+                buildString {
+                    for (i in 0 until clip.itemCount) {
+                        val part = clip.getItemAt(i)?.text?.toString()
+                        if (!part.isNullOrEmpty()) {
+                            if (isNotEmpty()) append('\n')
+                            append(part)
+                        }
+                    }
+                }
+            }.getOrNull()
         } else {
             null
         }
         if (rawText.isNullOrBlank()) return
-        val text = rawText.take(4000)
+        val fullText = if (rawText.length > MAX_IN_MEMORY_CLIP_CHARS) {
+            rawText.substring(0, MAX_IN_MEMORY_CLIP_CHARS)
+        } else {
+            rawText
+        }
 
         val now = System.currentTimeMillis()
         val clipTs = desc.timestamp.takeIf { it > 0L } ?: now
-        val sig = clipSignature(text, clipTs)
+        val sig = clipSignature(fullText, clipTs)
         val maxAge = if (isSensitive) SENSITIVE_SUGGESTION_TTL_MS else NORMAL_SUGGESTION_TTL_MS
         val isFresh = !fromFocusCheck || (now - clipTs) in 0L..maxAge
 
         if (isFresh && sig != dismissedSignature) {
             _freshSuggestion.value = ClipboardSuggestion(
-                text = text,
+                text = fullText,
                 isSensitive = isSensitive,
                 timestampMs = clipTs,
             )
@@ -149,10 +175,15 @@ class ClipboardMonitor(
         val policy = policyProvider()
         if (!isSensitive && settings.clipboardHistoryEnabled && policy.allowClipboardCapture && sig != lastRecordedSignature) {
             lastRecordedSignature = sig
+            val historyText = if (fullText.length > MAX_HISTORY_CLIP_CHARS) {
+                fullText.substring(0, MAX_HISTORY_CLIP_CHARS)
+            } else {
+                fullText
+            }
             scope.launch(Dispatchers.IO) {
                 runCatching {
                     storageGateway.recordClipboardItem(
-                        text = text,
+                        text = historyText,
                         isSensitive = false,
                         policy = policy,
                         retentionHours = settings.clipboardRetentionHours,
@@ -169,5 +200,7 @@ class ClipboardMonitor(
     companion object {
         private const val NORMAL_SUGGESTION_TTL_MS = 3 * 60 * 1000L
         private const val SENSITIVE_SUGGESTION_TTL_MS = 60 * 1000L
+        internal const val MAX_IN_MEMORY_CLIP_CHARS = 500_000
+        internal const val MAX_HISTORY_CLIP_CHARS = 200_000
     }
 }

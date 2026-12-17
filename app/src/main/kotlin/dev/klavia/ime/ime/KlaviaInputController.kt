@@ -540,7 +540,7 @@ class KlaviaInputController(
                 ic.deleteSurroundingText(deleteLen, 0)
             }
         } else {
-            val before = ic.getTextBeforeCursor(8)
+            val before = ic.getTextBeforeCursor(24)
             if (before.isEmpty()) {
                 ic.sendBackspaceKeyEvent()
             } else {
@@ -744,13 +744,27 @@ class KlaviaInputController(
         if (deleteLen <= 0) return
 
         ic.deleteSurroundingText(deleteLen, 0)
+        val remainingBefore = before.substring(0, cut)
+        val currentState = _uiState.value
+        val nextShift = if (currentState.shiftState == ShiftState.CAPS_LOCK) {
+            ShiftState.CAPS_LOCK
+        } else {
+            computeAutoCapShiftFromBefore(currentState.layer, remainingBefore)
+        }
+        val nextMath = detectInlineMathFromBefore(currentState.policy.mode, remainingBefore)
         _uiState.update { state ->
             state.copy(
+                shiftState = nextShift,
                 suggestions = emptyList(),
                 shouldAutoCorrect = false,
+                inlineMath = nextMath,
+                layout = if (nextShift != state.shiftState) {
+                    rebuildLayout(state.language, state.layer, nextShift, state.imeAction, state.fieldContext)
+                } else {
+                    state.layout
+                },
             )
         }
-        refreshInlineMath()
     }
 
     private fun syncStaleComposing(ic: InputConnectionBridge): KeyboardUiState {
@@ -1012,7 +1026,22 @@ class KlaviaInputController(
             if (ic.getTextBeforeCursor(deleteCount) == expected) {
                 ic.deleteSurroundingText(deleteCount, 0)
                 lastGlidedWord = null
-                _uiState.update { it.copy(suggestions = emptyList()) }
+                val nextShift = if (state.shiftState == ShiftState.CAPS_LOCK) {
+                    ShiftState.CAPS_LOCK
+                } else {
+                    computeAutoCapShift(state.layer)
+                }
+                _uiState.update {
+                    it.copy(
+                        shiftState = nextShift,
+                        suggestions = emptyList(),
+                        layout = if (nextShift != it.shiftState) {
+                            rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                        } else {
+                            it.layout
+                        },
+                    )
+                }
                 return
             }
             lastGlidedWord = null
@@ -1030,7 +1059,27 @@ class KlaviaInputController(
             } else {
                 ic.setComposingText(trimmed, 1)
             }
-            _uiState.update { it.copy(composingWord = trimmed, inlineMath = null) }
+            val nextShift = if (trimmed.isEmpty()) {
+                if (state.shiftState == ShiftState.CAPS_LOCK) {
+                    ShiftState.CAPS_LOCK
+                } else {
+                    computeAutoCapShift(state.layer)
+                }
+            } else {
+                state.shiftState
+            }
+            _uiState.update {
+                it.copy(
+                    composingWord = trimmed,
+                    shiftState = nextShift,
+                    inlineMath = null,
+                    layout = if (nextShift != it.shiftState) {
+                        rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext)
+                    } else {
+                        it.layout
+                    },
+                )
+            }
             if (state.policy.allowSuggestions && settings.showSuggestions) {
                 refreshSuggestions(trimmed)
             }
@@ -1040,8 +1089,8 @@ class KlaviaInputController(
         hasCachedPreviousWord = false
         cachedPreviousWord = null
 
-        // 4. Surrogate-pair & variation-selector safe delete before cursor
-        val before = ic.getTextBeforeCursor(8)
+        // 4. Grapheme-cluster safe delete before cursor (ZWJ families, flags, keycaps, skin tones, combining marks)
+        val before = ic.getTextBeforeCursor(24)
         if (before.isEmpty()) {
             ic.sendBackspaceKeyEvent()
         } else {
@@ -1342,12 +1391,43 @@ class KlaviaInputController(
         internal fun lastGraphemeLength(text: String): Int {
             if (text.isEmpty()) return 0
             var idx = text.length
-            idx -= Character.charCount(Character.codePointBefore(text, idx))
+            val lastCp = Character.codePointBefore(text, idx)
+            idx -= Character.charCount(lastCp)
+
+            // Unicode UAX #29 GB12/GB13: Regional Indicator flag pairs (e.g. 🇷🇺 inside 🇺🇸🇷🇺 deletes only 🇷🇺)
+            if (isRegionalIndicator(lastCp)) {
+                var riCount = 1
+                var scan = idx
+                while (scan > 0) {
+                    val prev = Character.codePointBefore(text, scan)
+                    if (isRegionalIndicator(prev)) {
+                        riCount++
+                        scan -= Character.charCount(prev)
+                    } else {
+                        break
+                    }
+                }
+                if (riCount % 2 == 0 && idx > 0) {
+                    val partner = Character.codePointBefore(text, idx)
+                    idx -= Character.charCount(partner)
+                }
+                return text.length - idx
+            }
+
             while (idx > 0) {
                 val nextCp = Character.codePointAt(text, idx)
-                val isModifier = nextCp == 0xFE0F || nextCp == 0x200D || nextCp in 0x1F3FB..0x1F3FF
                 val prevCp = Character.codePointBefore(text, idx)
-                if (isModifier || prevCp == 0x200D) {
+                val nextType = Character.getType(nextCp)
+                val joinsBackward = nextCp == 0xFE0F ||
+                    nextCp == 0xFE0E ||
+                    nextCp == 0x200D ||
+                    nextCp == 0x20E3 ||
+                    nextCp in 0x1F3FB..0x1F3FF ||
+                    nextCp in 0xE0020..0xE007F ||
+                    nextType == Character.NON_SPACING_MARK.toInt() ||
+                    nextType == Character.ENCLOSING_MARK.toInt() ||
+                    prevCp == 0x200D
+                if (joinsBackward) {
                     idx -= Character.charCount(prevCp)
                 } else {
                     break
@@ -1355,5 +1435,7 @@ class KlaviaInputController(
             }
             return text.length - idx
         }
+
+        private fun isRegionalIndicator(cp: Int): Boolean = cp in 0x1F1E6..0x1F1FF
     }
 }
