@@ -34,12 +34,12 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.klavia.core.model.ActivePanel
 import dev.klavia.core.model.ThemeMode
-import dev.klavia.engine.dict.EmptyUserDictionarySource
 import dev.klavia.engine.glide.Shark2GlideDecoder
 import dev.klavia.engine.suggest.KlaviaSuggestionEngine
 import dev.klavia.ime.data.ClipboardItemModel
 import dev.klavia.ime.data.DirectBootStorageGateway
 import dev.klavia.ime.data.KlaviaStorageProvider
+import dev.klavia.ime.data.PersonalUserDictionary
 import dev.klavia.ime.data.PreferencesRepository
 import dev.klavia.ime.settings.SettingsActivity
 import dev.klavia.ime.ui.keyboard.KlaviaKeyboardRoot
@@ -72,6 +72,7 @@ class KlaviaInputMethodService :
     private lateinit var serviceScope: CoroutineScope
     private lateinit var prefsRepository: PreferencesRepository
     private lateinit var storageGateway: DirectBootStorageGateway
+    private lateinit var personalUserDictionary: PersonalUserDictionary
     private lateinit var dictionaryRepository: AssetDictionaryRepository
     private lateinit var controller: KlaviaInputController
     private lateinit var hapticController: HapticController
@@ -92,6 +93,7 @@ class KlaviaInputMethodService :
             if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                 prefsRepository.migrateLegacyOnUserUnlocked()
                 storageGateway.onUserUnlocked()
+                personalUserDictionary.loadAsyncIfUnlocked()
                 if (controller.uiState.value.activePanel != ActivePanel.KEYBOARD) {
                     refreshAuxiliaryData()
                 }
@@ -109,6 +111,7 @@ class KlaviaInputMethodService :
         serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
         prefsRepository = KlaviaStorageProvider.preferencesRepository(this)
         storageGateway = KlaviaStorageProvider.storageGateway(this)
+        personalUserDictionary = KlaviaStorageProvider.personalUserDictionary(this)
 
         if (!storageGateway.isUnlocked.value) {
             val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
@@ -123,8 +126,8 @@ class KlaviaInputMethodService :
 
         dictionaryRepository = AssetDictionaryRepository(this, serviceScope)
         emojiPack = Noto3dEmojiPack(this).also { it.startPreload(serviceScope) }
-        val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, EmptyUserDictionarySource)
-        val glideDecoder = Shark2GlideDecoder(dictionaryRepository, EmptyUserDictionarySource)
+        val suggestionEngine = KlaviaSuggestionEngine(dictionaryRepository, personalUserDictionary)
+        val glideDecoder = Shark2GlideDecoder(dictionaryRepository, personalUserDictionary)
         dictionaryRepository.startPreload(
             languages = prefsRepository.settings.value.enabledLanguages,
         )
@@ -136,6 +139,23 @@ class KlaviaInputMethodService :
             onSwitchSystemIme = { showSystemImePicker() },
             onLanguageChanged = { newLang ->
                 prefsRepository.updateAsync { it.copy(activeLanguage = newLang) }
+            },
+            onLearnWord = { word, prevWord, lang, trustedImmediately, policy ->
+                personalUserDictionary.recordCommittedWord(
+                    word = word,
+                    previousWord = prevWord,
+                    language = lang,
+                    trustedImmediately = trustedImmediately,
+                    policy = policy,
+                )
+            },
+            onRejectAutoCorrect = { typed, rejected, lang, policy ->
+                personalUserDictionary.recordAutoCorrectRejection(
+                    typedWord = typed,
+                    rejectedCandidate = rejected,
+                    language = lang,
+                    policy = policy,
+                )
             },
         )
         controller.attachBridge(

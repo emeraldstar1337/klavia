@@ -66,6 +66,19 @@ class KlaviaInputController(
     private val glideDecoder: GlideDecoder,
     private val onSwitchSystemIme: () -> Unit,
     private val onLanguageChanged: (KeyboardLanguage) -> Unit = {},
+    private val onLearnWord: (
+        word: String,
+        previousWord: String?,
+        language: KeyboardLanguage,
+        trustedImmediately: Boolean,
+        policy: InputPolicy,
+    ) -> Unit = { _, _, _, _, _ -> },
+    private val onRejectAutoCorrect: (
+        typedWord: String,
+        rejectedCandidate: String,
+        language: KeyboardLanguage,
+        policy: InputPolicy,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     private val _uiState = MutableStateFlow(KeyboardUiState())
     val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
@@ -613,9 +626,16 @@ class KlaviaInputController(
 
         when {
             state.composingWord.isNotEmpty() -> {
-                if (candidate.isVerbatim && candidate.word.equals(state.composingWord, ignoreCase = true)) {
+                val tappedVerbatim = candidate.isVerbatim && candidate.word.equals(state.composingWord, ignoreCase = true)
+                if (tappedVerbatim) {
                     sessionIgnoredWords.add(state.composingWord.lowercase())
                 }
+                val prevWord = if (hasCachedPreviousWord) {
+                    cachedPreviousWord
+                } else {
+                    extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+                }
+                onLearnWord(candidate.word, prevWord, state.language, tappedVerbatim, state.policy)
                 ic.commitText(candidate.word + " ", 1)
                 lastAutoCorrection = null
                 lastGlidedWord = null
@@ -686,7 +706,7 @@ class KlaviaInputController(
             previousWord = prevWord,
             language = state.language,
             geometry = geometry,
-            allowUserHistory = false,
+            allowUserHistory = state.policy.allowPersonalRead,
             hideOffensive = settings.hideOffensiveWords,
             maxResults = 3,
         )
@@ -694,13 +714,16 @@ class KlaviaInputController(
 
         val before = ic.getTextBeforeCursor(2)
         val needsSpace = before.isNotEmpty() && !before.last().isWhitespace() && before.last() !in setOf('(', '[', '{', '"', '«', '\n')
-        val cased = when (state.shiftState) {
-            ShiftState.CAPS_LOCK -> top.word.uppercase()
-            ShiftState.ONCE -> top.word.replaceFirstChar { it.uppercaseChar() }
-            ShiftState.OFF -> top.word
+        fun applyGlideCase(word: String): String = when (state.shiftState) {
+            ShiftState.CAPS_LOCK -> word.uppercase()
+            ShiftState.ONCE -> word.replaceFirstChar { it.uppercaseChar() }
+            ShiftState.OFF -> word
         }
+        val cased = applyGlideCase(top.word)
+        val casedCandidates = candidates.map { it.copy(word = applyGlideCase(it.word)) }
 
         ic.commitText((if (needsSpace) " " else "") + cased, 1)
+        onLearnWord(top.word, prevWord, state.language, false, state.policy)
         lastGlidedWord = GlidedWordRecord(word = cased, addedLeadingSpace = needsSpace)
         lastAutoCorrection = null
 
@@ -709,7 +732,7 @@ class KlaviaInputController(
             it.copy(
                 composingWord = "",
                 shiftState = nextShift,
-                suggestions = if (settings.showSuggestions && state.policy.allowSuggestions) candidates else emptyList(),
+                suggestions = if (settings.showSuggestions && state.policy.allowSuggestions) casedCandidates else emptyList(),
                 shouldAutoCorrect = false,
                 showMasterMenu = false,
                 layout = if (nextShift != it.shiftState) rebuildLayout(it.language, it.layer, nextShift, it.imeAction, it.fieldContext) else it.layout,
@@ -887,12 +910,19 @@ class KlaviaInputController(
             val allowPunctAutoCorrect = isPunct &&
                 !(text == "." && state.fieldContext == FieldContext.URI)
             if (state.composingWord.isNotEmpty()) {
+                val prevWordForLearn = if (hasCachedPreviousWord) {
+                    cachedPreviousWord
+                } else {
+                    extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+                }
                 if (allowPunctAutoCorrect && settings.autoCorrect && state.shouldAutoCorrect && state.suggestions.isNotEmpty()) {
                     val corrected = state.suggestions.first().word
                     ic.commitText(corrected + text, 1)
+                    onLearnWord(corrected, prevWordForLearn, state.language, false, state.policy)
                     lastAutoCorrection = AutoCorrectionRecord(state.composingWord, corrected, text)
                 } else {
                     ic.commitText(state.composingWord + text, 1)
+                    onLearnWord(state.composingWord, prevWordForLearn, state.language, false, state.policy)
                 }
             } else {
                 ic.commitText(text, 1)
@@ -928,12 +958,18 @@ class KlaviaInputController(
         lastGlidedWord = null
 
         if (state.composingWord.isNotEmpty()) {
+            val prevWordForLearn = if (hasCachedPreviousWord) {
+                cachedPreviousWord
+            } else {
+                extractPreviousWord(ic, excludeComposingLen = state.composingWord.length)
+            }
             val autoCorrect = settings.autoCorrect &&
                 state.policy.allowSuggestions &&
                 state.shouldAutoCorrect &&
                 state.suggestions.isNotEmpty()
             val committed = if (autoCorrect) state.suggestions.first().word else state.composingWord
             ic.commitText("$committed ", 1)
+            onLearnWord(committed, prevWordForLearn, state.language, false, state.policy)
             lastAutoCorrection = if (autoCorrect) {
                 AutoCorrectionRecord(state.composingWord, committed, " ")
             } else {
@@ -1008,6 +1044,7 @@ class KlaviaInputController(
             val before = ic.getTextBeforeCursor(expectedSuffix.length)
             if (before == expectedSuffix) {
                 sessionIgnoredWords.add(autoRec.original.lowercase())
+                onRejectAutoCorrect(autoRec.original, autoRec.corrected, state.language, state.policy)
                 ic.deleteSurroundingText(expectedSuffix.length, 0)
                 ic.setComposingText(autoRec.original, 1)
                 lastAutoCorrection = null
@@ -1248,7 +1285,7 @@ class KlaviaInputController(
             composing = stem,
             previousWord = prevWord,
             language = state.language,
-            allowUserHistory = false,
+            allowUserHistory = state.policy.allowPersonalRead,
             hideOffensive = settings.hideOffensiveWords,
             maxResults = 3,
         )
@@ -1300,7 +1337,7 @@ class KlaviaInputController(
             composing = composing,
             previousWord = prevWord,
             language = state.language,
-            allowUserHistory = false,
+            allowUserHistory = state.policy.allowPersonalRead,
             hideOffensive = settings.hideOffensiveWords,
             maxResults = 3,
             touchPoints = if (composing.isNotEmpty()) composingTouches.toList() else emptyList(),

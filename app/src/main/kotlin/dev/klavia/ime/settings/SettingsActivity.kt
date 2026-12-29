@@ -154,6 +154,7 @@ private fun KlaviaSettingsScreen(
     var importedDicts by remember { mutableStateOf<Map<KeyboardLanguage, ImportedDictInfo>>(emptyMap()) }
     var pendingImportLang by remember { mutableStateOf<KeyboardLanguage?>(null) }
     var importStatusMessage by remember { mutableStateOf<String?>(null) }
+    var privacyStatusMessage by remember { mutableStateOf<String?>(null) }
 
     val importPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -410,8 +411,8 @@ private fun KlaviaSettingsScreen(
                         val imported = importedDicts[lang]
                         val dictStatus = when {
                             imported != null -> "${lang.layoutLabelRu} · импорт: ${imported.wordCount} слов, ${imported.bigramCount} биграмм"
-                            lang == KeyboardLanguage.RU -> "${lang.layoutLabelRu} · встроенный: 75 тыс. слов, 40 тыс. биграмм"
-                            lang == KeyboardLanguage.EN -> "${lang.layoutLabelRu} · встроенный: 60 тыс. слов, 40 тыс. биграмм"
+                            lang == KeyboardLanguage.RU -> "${lang.layoutLabelRu} · встроенный: 226 тыс. слов, 40 тыс. биграмм"
+                            lang == KeyboardLanguage.EN -> "${lang.layoutLabelRu} · встроенный: 160 тыс. слов, 40 тыс. биграмм"
                             else -> "${lang.layoutLabelRu} · словарь можно импортировать ниже"
                         }
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -698,6 +699,24 @@ private fun KlaviaSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Очистить незакреплённый буфер")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            KlaviaStorageProvider.personalUserDictionary(context).clearAll()
+                            privacyStatusMessage = "Личный словарь и отменённые автозамены очищены"
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Очистить личный словарь")
+                    }
+                    if (!privacyStatusMessage.isNullOrEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = privacyStatusMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }

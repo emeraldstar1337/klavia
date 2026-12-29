@@ -21,6 +21,14 @@
 - **SymSpell English Bigrams** (`frequency_bigramdictionary_en_243_342.txt`)
   - Source: `https://github.com/wolfgarbe/SymSpell`
   - License: MIT License
+- **FrequencyWords (`hermitdave/FrequencyWords` OpenSubtitles 2018 RU/EN)**
+  - Source: `https://github.com/hermitdave/FrequencyWords`
+  - License: MIT License
+  - Usage: Conversational frequency recalibration for spoken RU/EN words so everyday chat vocabulary ranks ahead of formal encyclopedic terms.
+- **eyo-kernel (`e2yo/eyo-kernel`)**
+  - Source: `https://github.com/e2yo/eyo-kernel`
+  - License: MIT License
+  - Usage: Safe vs. ambiguous Russian `е`/`ё` wordform classification (`safe.txt` / `not_safe.txt`) during corpus compilation.
 
 ## Fonts & Emoji Artwork
 - **Google Sans** (`app/src/main/res/font/google_sans.ttf`)

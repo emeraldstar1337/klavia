@@ -116,6 +116,43 @@ internal class KeyHitBoxRegistry {
         return if (found) minY to maxY else null
     }
 
+    /**
+     * Builds a true physical [LayoutGeometry] from live measured Compose key rectangles,
+     * automatically reflecting key gaps, split layout spacers, one-handed width, and portrait/landscape ratio.
+     */
+    fun buildMeasuredGeometry(gridSize: IntSize): LayoutGeometry? {
+        if (gridSize.width <= 0 || gridSize.height <= 0) return null
+        val range = letterBoundsVerticalRange() ?: return null
+        val minY = range.first
+        val letterH = (range.second - minY).coerceAtLeast(1f)
+        val w = gridSize.width.toFloat().coerceAtLeast(1f)
+
+        val centers = HashMap<Char, GlidePoint>(36)
+        var widthSum = 0f
+        var heightSum = 0f
+        var count = 0
+        for ((id, rect) in boundsById) {
+            val spec = keysById[id] ?: continue
+            val ch = (spec.action as? KeyAction.Character)?.text?.lowercase()?.singleOrNull()
+            if (spec.role == KeyVisualRole.LETTER && ch != null && ch.isLetter()) {
+                centers[ch] = GlidePoint(
+                    x = (rect.center.x / w).coerceIn(0f, 1f),
+                    y = ((rect.center.y - minY) / letterH).coerceIn(0f, 1f),
+                )
+                widthSum += rect.width / w
+                heightSum += rect.height / letterH
+                count++
+            }
+        }
+        if (count < 10) return null
+        return LayoutGeometry.fromMeasuredCenters(
+            centers = centers,
+            averageKeyWidth = widthSum / count,
+            averageRowHeight = heightSum / count,
+            aspectRatio = letterH / w,
+        )
+    }
+
     fun hitTest(pos: Offset, maxGapPx: Float): KeyHitBox? {
         for ((id, rect) in boundsById) {
             val spec = keysById[id] ?: continue
@@ -245,6 +282,15 @@ fun KeyboardGridWithGestures(
     val latestOnHapticTick by rememberUpdatedState(onHapticTick)
 
     val touchSlopPx = with(density) { 10.dp.toPx() }
+    val glideMinStartPx = with(density) { 24.dp.toPx() }
+    val glideFastStartPx = with(density) { 36.dp.toPx() }
+    val glideCooldownBonusPx = with(density) { 8.dp.toPx() }
+    val glideBallisticDistPx = with(density) { 22.dp.toPx() }
+    val glideBallisticSpeedPxPerMs = with(density) { 0.65.dp.toPx() }
+    val glideRescueNetPx = with(density) { 28.dp.toPx() }
+    val glideRescuePathPx = with(density) { 42.dp.toPx() }
+    val glideRescueFastNetPx = with(density) { 36.dp.toPx() }
+    val glideSampleStepPx = with(density) { 3.5.dp.toPx() }
     val maxGapPx = with(density) { 16.dp.toPx() }
     val cursorStepPx = with(density) { 14.dp.toPx() }
     val backspaceStepPx = with(density) { 36.dp.toPx() }
@@ -254,7 +300,7 @@ fun KeyboardGridWithGestures(
     val popupMinTopPx = -with(density) { 56.dp.toPx() }
     val popupAboveGapPx = with(density) { 6.dp.toPx() }
 
-    fun toNormalizedGlidePoint(pos: Offset): GlidePoint {
+    fun toNormalizedGlidePoint(pos: Offset, tMs: Long = 0L): GlidePoint {
         val range = hitBoxRegistry.letterBoundsVerticalRange()
         val minY = range?.first ?: 0f
         val maxY = range?.second ?: gridSize.height.toFloat().coerceAtLeast(1f)
@@ -263,6 +309,7 @@ fun KeyboardGridWithGestures(
         return GlidePoint(
             x = (pos.x / w).coerceIn(0f, 1f),
             y = ((pos.y - minY) / h).coerceIn(0f, 1f),
+            tMs = tMs,
         )
     }
 
@@ -293,9 +340,14 @@ fun KeyboardGridWithGestures(
                     var activeMode: GestureMode = GestureMode.IDLE
                     var primaryPointerId: PointerId? = null
                     var startPos = Offset.Zero
+                    var downTimeMs = 0L
+                    var lastTapCommitMs = 0L
+                    var multiTouchLockUntilMs = 0L
+                    var glideTotalDistPx = 0f
+                    var lastGlideSamplePos = Offset.Zero
                     var startBox: KeyHitBox? = null
                     var lastStepX = 0f
-                    val rawGlideNorm = ArrayList<GlidePoint>(64)
+                    val rawGlideNorm = ArrayList<GlidePoint>(96)
                     var longPressJob: Job? = null
                     var repeatBackspaceJob: Job? = null
 
@@ -359,7 +411,7 @@ fun KeyboardGridWithGestures(
                                         val hit = hitBoxRegistry.hitTest(pos, maxGapPx)
                                         if (hit != null) {
                                             // Multi-touch rollover (including Shift+letter, Space+letter, and fast Numpad chords):
-                                            // commit previous held key so fast two-thumb typing never swallows Spaces or digits.
+                                            // commit previous held key and lock out accidental glide during overlapping two-thumb typing.
                                             if (primaryPointerId != null && primaryPointerId != id && activeMode == GestureMode.TAP) {
                                                 val prevBox = startBox
                                                 if (prevBox != null &&
@@ -376,6 +428,8 @@ fun KeyboardGridWithGestures(
                                                         null
                                                     }
                                                     latestOnKeyTap(prevBox.key.action, prevTp)
+                                                    lastTapCommitMs = change.uptimeMillis
+                                                    multiTouchLockUntilMs = change.uptimeMillis + 240L
                                                     pressedKeyIds.remove(primaryPointerId)
                                                 }
                                             }
@@ -384,6 +438,9 @@ fun KeyboardGridWithGestures(
                                             val liveHit = hitBoxRegistry.hitTest(pos, maxGapPx) ?: hit
                                             primaryPointerId = id
                                             startPos = pos
+                                            downTimeMs = change.uptimeMillis
+                                            glideTotalDistPx = 0f
+                                            lastGlideSamplePos = pos
                                             startBox = liveHit
                                             lastStepX = pos.x
                                             activeMode = GestureMode.TAP
@@ -519,18 +576,52 @@ fun KeyboardGridWithGestures(
                                                         isStartAlphaLetter &&
                                                             latestGlideEnabled &&
                                                             latestLayout.layer == KeyboardLayer.LETTERS -> {
+                                                            // AOSP PointerTracker-style tap-vs-glide disambiguation:
+                                                            // time-decaying physical-dp threshold + fast-typing cooldown + rollover lock
+                                                            // prevents narrow 30dp Russian key edge rolls from triggering accidental swipes.
+                                                            val nowMs = change.uptimeMillis
+                                                            val elapsedMs = (nowMs - downTimeMs).coerceAtLeast(1L)
+                                                            val decayFrac = (elapsedMs / 320f).coerceIn(0f, 1f)
+                                                            val fastTypingCooldown = (nowMs - lastTapCommitMs) in 1L..340L
+                                                            val inMultiTouchBurst = nowMs < multiTouchLockUntilMs
+                                                            val dynamicThresholdPx = glideFastStartPx -
+                                                                (glideFastStartPx - glideMinStartPx) * decayFrac +
+                                                                (if (fastTypingCooldown) glideCooldownBonusPx else 0f)
+                                                            val avgSpeedPxPerMs = moved / elapsedMs.toFloat()
+                                                            val isBallisticSwipe = !inMultiTouchBurst &&
+                                                                moved >= glideBallisticDistPx &&
+                                                                avgSpeedPxPerMs >= glideBallisticSpeedPxPerMs
                                                             val curHit = hitBoxRegistry.hitTest(pos, maxGapPx)
-                                                            if (curHit != null && curHit.key.id != sb.key.id) {
+                                                            val crossedLetter = curHit != null && curHit.key.id != sb.key.id
+
+                                                            if (!inMultiTouchBurst && crossedLetter && (moved >= dynamicThresholdPx || isBallisticSwipe)) {
                                                                 cancelTimers()
                                                                 activeMode = GestureMode.GLIDE
                                                                 activeLetterPopup = null
                                                                 rawGlideNorm.clear()
-                                                                rawGlideNorm.add(toNormalizedGlidePoint(startPos))
-                                                                rawGlideNorm.add(toNormalizedGlidePoint(pos))
+                                                                rawGlideNorm.add(toNormalizedGlidePoint(startPos, downTimeMs))
                                                                 glideTrailPoints.clear()
                                                                 glideTrailPoints.add(startPos)
+                                                                lastGlideSamplePos = startPos
+                                                                glideTotalDistPx = 0f
+                                                                for (h in change.historical) {
+                                                                    val stepD = hypot(h.position.x - lastGlideSamplePos.x, h.position.y - lastGlideSamplePos.y)
+                                                                    if (stepD >= glideSampleStepPx) {
+                                                                        glideTotalDistPx += stepD
+                                                                        lastGlideSamplePos = h.position
+                                                                        rawGlideNorm.add(toNormalizedGlidePoint(h.position, h.uptimeMillis))
+                                                                        glideTrailPoints.add(h.position)
+                                                                    }
+                                                                }
+                                                                val finalStep = hypot(pos.x - lastGlideSamplePos.x, pos.y - lastGlideSamplePos.y)
+                                                                glideTotalDistPx += finalStep
+                                                                lastGlideSamplePos = pos
+                                                                rawGlideNorm.add(toNormalizedGlidePoint(pos, nowMs))
                                                                 glideTrailPoints.add(pos)
                                                                 scope.launch { glideAlpha.snapTo(1f) }
+                                                            } else if (moved > touchSlopPx * 2.0f) {
+                                                                longPressJob?.cancel()
+                                                                longPressJob = null
                                                             }
                                                         }
                                                         moved > touchSlopPx * 2.2f -> {
@@ -584,11 +675,24 @@ fun KeyboardGridWithGestures(
                                                 }
                                             }
                                             GestureMode.GLIDE -> {
-                                                val prev = glideTrailPoints.lastOrNull()
-                                                if (prev == null || hypot(pos.x - prev.x, pos.y - prev.y) >= 6f) {
+                                                // Ingest full 120Hz/240Hz historical touch samples + timestamps for smooth turns & speed cues
+                                                for (h in change.historical) {
+                                                    val hd = hypot(h.position.x - lastGlideSamplePos.x, h.position.y - lastGlideSamplePos.y)
+                                                    if (hd >= glideSampleStepPx) {
+                                                        glideTotalDistPx += hd
+                                                        lastGlideSamplePos = h.position
+                                                        glideTrailPoints.add(h.position)
+                                                        if (glideTrailPoints.size > 40) glideTrailPoints.removeAt(0)
+                                                        rawGlideNorm.add(toNormalizedGlidePoint(h.position, h.uptimeMillis))
+                                                    }
+                                                }
+                                                val d = hypot(pos.x - lastGlideSamplePos.x, pos.y - lastGlideSamplePos.y)
+                                                if (d >= glideSampleStepPx) {
+                                                    glideTotalDistPx += d
+                                                    lastGlideSamplePos = pos
                                                     glideTrailPoints.add(pos)
-                                                    if (glideTrailPoints.size > 34) glideTrailPoints.removeAt(0)
-                                                    rawGlideNorm.add(toNormalizedGlidePoint(pos))
+                                                    if (glideTrailPoints.size > 40) glideTrailPoints.removeAt(0)
+                                                    rawGlideNorm.add(toNormalizedGlidePoint(pos, change.uptimeMillis))
                                                 }
                                             }
                                             else -> Unit
@@ -603,12 +707,14 @@ fun KeyboardGridWithGestures(
                                             when (activeMode) {
                                                 GestureMode.TAP -> {
                                                     if (sb != null) {
+                                                        // Pass initial landing point (startPos) so lift-off thumb drift doesn't skew T9 2D model
                                                         val tp = if (sb.key.role == KeyVisualRole.LETTER) {
-                                                            toNormalizedTouchPoint(pos)
+                                                            toNormalizedTouchPoint(startPos)
                                                         } else {
                                                             null
                                                         }
                                                         latestOnKeyTap(sb.key.action, tp)
+                                                        lastTapCommitMs = change.uptimeMillis
                                                     }
                                                 }
                                                 GestureMode.LONG_PRESS_POPUP -> {
@@ -622,9 +728,32 @@ fun KeyboardGridWithGestures(
                                                     latestOnBackspaceRepeatFinished()
                                                 }
                                                 GestureMode.GLIDE -> {
-                                                    val geo = latestGeometry
-                                                    if (geo != null && rawGlideNorm.size >= 2) {
-                                                        latestOnGlideComplete(rawGlideNorm.toList(), geo)
+                                                    // Always append final lift-off sample if moved
+                                                    val tailD = hypot(pos.x - lastGlideSamplePos.x, pos.y - lastGlideSamplePos.y)
+                                                    if (tailD > 1f) {
+                                                        glideTotalDistPx += tailD
+                                                        rawGlideNorm.add(toNormalizedGlidePoint(pos, change.uptimeMillis))
+                                                    }
+                                                    val netDistPx = hypot(pos.x - startPos.x, pos.y - startPos.y)
+                                                    val durationMs = (change.uptimeMillis - downTimeMs).coerceAtLeast(0L)
+                                                    // AOSP ACTION_UP Short-Swipe Tap Rescue: accidental micro-flicks commit as clean Tap!
+                                                    val rescueAsTap = sb != null && (
+                                                        (netDistPx < glideRescueNetPx && glideTotalDistPx < glideRescuePathPx) ||
+                                                            (durationMs < 70L && netDistPx < glideRescueFastNetPx)
+                                                        )
+                                                    if (rescueAsTap && sb != null) {
+                                                        val tp = if (sb.key.role == KeyVisualRole.LETTER) {
+                                                            toNormalizedTouchPoint(startPos)
+                                                        } else {
+                                                            null
+                                                        }
+                                                        latestOnKeyTap(sb.key.action, tp)
+                                                        lastTapCommitMs = change.uptimeMillis
+                                                    } else {
+                                                        val geo = hitBoxRegistry.buildMeasuredGeometry(gridSize) ?: latestGeometry
+                                                        if (geo != null && rawGlideNorm.size >= 2) {
+                                                            latestOnGlideComplete(rawGlideNorm.toList(), geo)
+                                                        }
                                                     }
                                                     scope.launch {
                                                         glideAlpha.animateTo(0f, animationSpec = motion.fastEffectsSpec())

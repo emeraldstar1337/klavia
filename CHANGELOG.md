@@ -2,6 +2,19 @@
 
 All notable changes to **Klavia** are documented in this file.
 
+## [1.0.6] - 2026-12-29
+
+### Improved
+- **Next-Gen Offline T9 Engine & Valid-Word Protection:**
+  - Expanded built-in Russian dictionary from 75,000 to **226,657** morphological & conversational wordforms (AOSP LatinIME Apache-2.0 + OpenSubtitles conversational recalibration + modern Russian vocabulary) and English from 60,000 to **160,083** wordforms, eliminating false autocorrects on everyday Russian words and inflections (`рисуешь`, `жестами`, `клаве`, `скинул`, `залил`, `понимаю`, `позвоню`, `попробую`, `думаешь`, `пойдём`).
+  - Replaced the 36k-capped `delete1Index` HashMap with a compact zero-object flat-array **WordTrie** + AOSP-style Spatial Beam Search across **100%** of the dictionary, supporting 1–2 adjacent proximity slips (`приынт → привет`), omissions, insertions, and transpositions in `< 3 ms`.
+  - Added layered valid-word protection: exact-match hard lock (verbatim stays in slot #0), asymmetric Russian `е`/`ё` traversal (explicit `ё` is never downgraded to `е`, minimal pairs like `все`/`всё` and `берет`/`берёт` are never hijacked), far-key substitution blocker, Russian inflection-ending shield, and mid-sentence proper-noun guard.
+  - Added privacy-respecting on-device personal dictionary & persistent rejection memory in Credential-Encrypted Room (AOSP quarantine for 1-off words, instant trust on Backspace revert or verbatim tap, strict Direct Boot & Incognito/Password isolation, plus a one-tap "Очистить личный словарь" button in Settings).
+- **Next-Gen Key-to-Path Monotonic Viterbi Gesture/Glide Typing:**
+  - Replaced rigid fixed-index `N = 24` SHARK² point matching with a zero-allocation **Key-to-Path Monotonic Viterbi (`K_k / E_k`)** decoder operating in true isotropic physical 2D keyboard coordinates (fixing the 13.4× vertical aspect-ratio distortion that previously missed vertical neighbors on dense 11-column Russian ЙЦУКЕН layouts).
+  - Expanded glide vocabulary from 15,000 to **120,000** deduplicated skeletons, added landing-drift & lift-off hook trimming, continuous soft turning-angle + deceleration intent scoring `I(p_t)` (separating intentional corners from pass-through keys), soft endpoint slack, and dedicated short-word chord geometry.
+  - Upgraded `KeyboardTouchOverlay` to use live measured key bounds, 120Hz/240Hz `change.historical` touch samples + timestamps, AOSP time-decaying physical-dp tap-vs-glide gating, multi-touch rollover lock, and `ACTION_UP` short-swipe tap rescue.
+
 ## [1.0.5] - 2026-12-17
 
 ### Fixed

@@ -3,11 +3,217 @@ package dev.klavia.engine.dict
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.InputStream
+import java.util.Arrays
 
 data class BigramEdge(
     val nextWordId: Int,
     val weight: Int,
 )
+
+/**
+ * Compact zero-object flat-array Prefix Trie storing lowercase words with `ё` preserved distinctly.
+ * Each node stores `maxSubtreeFreq` (0..255) for AOSP-style admissible branch-and-bound pruning
+ * during both prefix completion and spatial beam search across 100% of the dictionary.
+ */
+class WordTrie private constructor(
+    val nodeCount: Int,
+    val nodeChar: CharArray,
+    val firstChild: IntArray,
+    val nextSibling: IntArray,
+    val wordId: IntArray,
+    val maxSubtreeFreq: ByteArray,
+) {
+    fun findChild(parent: Int, ch: Char): Int {
+        var cur = firstChild[parent]
+        while (cur >= 0) {
+            if (nodeChar[cur] == ch) return cur
+            cur = nextSibling[cur]
+        }
+        return -1
+    }
+
+    fun maxFreq(node: Int): Int = maxSubtreeFreq[node].toInt() and 0xFF
+
+    /**
+     * Collects top [maxCandidates] highest-frequency word IDs matching [prefixLower].
+     * Asymmetric Cyrillic `е`/`ё`: typing `е` explores both `е` and `ё` subtrees;
+     * explicitly typing `ё` pins strictly to `ё` subtrees.
+     */
+    fun topPrefixMatches(prefixLower: String, maxCandidates: Int): IntArray {
+        if (prefixLower.isEmpty() || maxCandidates <= 0 || nodeCount <= 1) return IntArray(0)
+
+        // Walk prefix allowing е -> {е, ё} branching (typically 1..4 active nodes)
+        var frontier = IntArray(4)
+        var frontierSize = 1
+        frontier[0] = 0
+        var nextFrontier = IntArray(8)
+
+        for (pos in prefixLower.indices) {
+            val ch = prefixLower[pos]
+            var nextSize = 0
+            for (i in 0 until frontierSize) {
+                val u = frontier[i]
+                var child = firstChild[u]
+                while (child >= 0) {
+                    val cc = nodeChar[child]
+                    if (cc == ch || (ch == 'е' && cc == 'ё')) {
+                        if (nextSize >= nextFrontier.size) {
+                            nextFrontier = nextFrontier.copyOf(nextFrontier.size * 2)
+                        }
+                        nextFrontier[nextSize++] = child
+                    }
+                    child = nextSibling[child]
+                }
+            }
+            if (nextSize == 0) return IntArray(0)
+            val tmp = frontier
+            frontier = nextFrontier
+            nextFrontier = tmp
+            frontierSize = nextSize
+        }
+
+        // Max-heap best-first traversal ordered by maxSubtreeFreq (high frequency first)
+        var hNodes = IntArray(64)
+        var hKeys = IntArray(64)
+        var heapSize = 0
+
+        fun pushGrowable(node: Int, freq: Int) {
+            if (heapSize >= hNodes.size) {
+                val newCap = hNodes.size * 2
+                hNodes = hNodes.copyOf(newCap)
+                hKeys = hKeys.copyOf(newCap)
+            }
+            val key = freq
+            var idx = heapSize++
+            hNodes[idx] = node
+            hKeys[idx] = key
+            while (idx > 0) {
+                val parent = (idx - 1) ushr 1
+                if (hKeys[parent] >= hKeys[idx]) break
+                val tn = hNodes[parent]; hNodes[parent] = hNodes[idx]; hNodes[idx] = tn
+                val tk = hKeys[parent]; hKeys[parent] = hKeys[idx]; hKeys[idx] = tk
+                idx = parent
+            }
+        }
+
+        fun popNode(): Int {
+            val top = hNodes[0]
+            heapSize--
+            if (heapSize > 0) {
+                hNodes[0] = hNodes[heapSize]
+                hKeys[0] = hKeys[heapSize]
+                var idx = 0
+                while (true) {
+                    val left = (idx shl 1) + 1
+                    if (left >= heapSize) break
+                    val right = left + 1
+                    val best = if (right < heapSize && hKeys[right] > hKeys[left]) right else left
+                    if (hKeys[idx] >= hKeys[best]) break
+                    val tn = hNodes[idx]; hNodes[idx] = hNodes[best]; hNodes[best] = tn
+                    val tk = hKeys[idx]; hKeys[idx] = hKeys[best]; hKeys[best] = tk
+                    idx = best
+                }
+            }
+            return top
+        }
+
+        for (i in 0 until frontierSize) {
+            val u = frontier[i]
+            pushGrowable(u, maxFreq(u))
+        }
+
+        val out = IntArray(maxCandidates)
+        var outCount = 0
+        var expanded = 0
+        val maxExpansions = maxCandidates * 24
+
+        while (heapSize > 0 && outCount < maxCandidates && expanded < maxExpansions) {
+            val u = popNode()
+            expanded++
+            val wid = wordId[u]
+            if (wid >= 0) {
+                out[outCount++] = wid
+                if (outCount >= maxCandidates) break
+            }
+            var child = firstChild[u]
+            while (child >= 0) {
+                pushGrowable(child, maxFreq(child))
+                child = nextSibling[child]
+            }
+        }
+        return if (outCount == out.size) out else out.copyOf(outCount)
+    }
+
+    companion object {
+        fun build(lowerWords: Array<String>, frequencies: ByteArray): WordTrie {
+            val initialCap = (lowerWords.size * 3).coerceAtLeast(128)
+            var nodeChar = CharArray(initialCap)
+            var firstChild = IntArray(initialCap) { -1 }
+            var nextSibling = IntArray(initialCap) { -1 }
+            var wordId = IntArray(initialCap) { -1 }
+            var maxSubtreeFreq = ByteArray(initialCap)
+            var count = 1 // node 0 = root
+
+            fun ensureCapacity(needed: Int) {
+                if (needed <= nodeChar.size) return
+                val newCap = maxOf(needed, nodeChar.size + (nodeChar.size ushr 1))
+                val oldSize = nodeChar.size
+                nodeChar = nodeChar.copyOf(newCap)
+                firstChild = firstChild.copyOf(newCap).also { Arrays.fill(it, oldSize, newCap, -1) }
+                nextSibling = nextSibling.copyOf(newCap).also { Arrays.fill(it, oldSize, newCap, -1) }
+                wordId = wordId.copyOf(newCap).also { Arrays.fill(it, oldSize, newCap, -1) }
+                maxSubtreeFreq = maxSubtreeFreq.copyOf(newCap)
+            }
+
+            for (id in lowerWords.indices) {
+                val w = lowerWords[id]
+                if (w.isEmpty()) continue
+                val freq = frequencies[id].toInt() and 0xFF
+                if (freq > (maxSubtreeFreq[0].toInt() and 0xFF)) {
+                    maxSubtreeFreq[0] = freq.toByte()
+                }
+                var u = 0
+                for (i in w.indices) {
+                    val c = w[i]
+                    var prev = -1
+                    var cur = firstChild[u]
+                    while (cur >= 0) {
+                        if (nodeChar[cur] == c) break
+                        prev = cur
+                        cur = nextSibling[cur]
+                    }
+                    if (cur < 0) {
+                        ensureCapacity(count + 1)
+                        val created = count++
+                        nodeChar[created] = c
+                        maxSubtreeFreq[created] = freq.toByte()
+                        if (prev < 0) {
+                            firstChild[u] = created
+                        } else {
+                            nextSibling[prev] = created
+                        }
+                        cur = created
+                    } else if (freq > (maxSubtreeFreq[cur].toInt() and 0xFF)) {
+                        maxSubtreeFreq[cur] = freq.toByte()
+                    }
+                    u = cur
+                }
+                if (wordId[u] < 0) {
+                    wordId[u] = id
+                }
+            }
+
+            return WordTrie(
+                nodeCount = count,
+                nodeChar = nodeChar.copyOf(count),
+                firstChild = firstChild.copyOf(count),
+                nextSibling = nextSibling.copyOf(count),
+                wordId = wordId.copyOf(count),
+                maxSubtreeFreq = maxSubtreeFreq.copyOf(count),
+            )
+        }
+    }
+}
 
 class StaticDictionary(
     val languageCode: String,
@@ -42,67 +248,18 @@ class StaticDictionary(
         result
     }
 
-    // Sorted word IDs ordered lexicographically by foldedWord for O(log N) prefix search
-    private val sortedIdsByFolded: IntArray = words.indices
-        .sortedBy { foldedWords[it] }
-        .toIntArray()
-
-    // Precomputed top-24 highest-frequency word IDs for 1-char & 2-char prefixes (O(1) lookup)
-    private val shortPrefixTopIds: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val buckets = HashMap<String, MutableList<Int>>(1024)
-        for (id in foldedWords.indices) {
-            val w = foldedWords[id]
-            if (w.isEmpty()) continue
-            val p1 = w.substring(0, 1)
-            val list1 = buckets.getOrPut(p1) { ArrayList(24) }
-            if (list1.size < 24) list1.add(id)
-            if (w.length >= 2) {
-                val p2 = w.substring(0, 2)
-                val list2 = buckets.getOrPut(p2) { ArrayList(24) }
-                if (list2.size < 24) list2.add(id)
-            }
-        }
-        val compact = HashMap<String, IntArray>(buckets.size * 2)
-        for ((k, v) in buckets) compact[k] = v.toIntArray()
-        compact
-    }
-
-    // Lazy SymSpell delete-1 index over top 36,000 most frequent words (pre-warmed on Dispatchers.IO)
-    private val delete1Index: Map<String, IntArray> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val limit = minOf(words.size, 36_000)
-        val buckets = HashMap<String, MutableList<Int>>(limit * 4)
-        for (id in 0 until limit) {
-            val w = foldedWords[id]
-            val len = w.length
-            if (len < 2 || len > 20) continue
-            val sb = StringBuilder(len - 1)
-            for (skip in 0 until len) {
-                sb.setLength(0)
-                sb.append(w, 0, skip)
-                sb.append(w, skip + 1, len)
-                val del = sb.toString()
-                val list = buckets.getOrPut(del) { ArrayList(4) }
-                val cap = when {
-                    del.length <= 2 -> 40
-                    del.length == 3 -> 24
-                    else -> 12
-                }
-                if (list.size < cap && (list.isEmpty() || list.last() != id)) {
-                    list.add(id)
-                }
-            }
-        }
-        val compact = HashMap<String, IntArray>(buckets.size * 2)
-        for ((k, v) in buckets) {
-            compact[k] = v.toIntArray()
-        }
-        compact
+    /**
+     * Compact flat-array prefix Trie over 100% of dictionary words (pre-warmed on Dispatchers.IO).
+     * Replaces the memory-heavy 36k-capped delete1Index HashMap and powers both O(L) prefix completions
+     * and full-vocabulary spatial beam search.
+     */
+    val trie: WordTrie by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        WordTrie.build(lowerWords, frequencies)
     }
 
     /** Pre-warms lazy indexes on a background thread to avoid Main-thread latency on first keystroke. */
     fun warmUp() {
-        shortPrefixTopIds.size
-        delete1Index.size
+        trie.nodeCount
     }
 
     fun frequency(id: Int): Int = frequencies[id].toInt() and 0xFF
@@ -112,8 +269,6 @@ class StaticDictionary(
     fun exactId(word: String): Int = exactIndex[word.lowercase()] ?: -1
 
     fun foldedIds(word: String): IntArray = foldedIndex[foldText(word.lowercase())] ?: IntArray(0)
-
-    fun delete1Matches(deletedKey: String): IntArray = delete1Index[deletedKey] ?: IntArray(0)
 
     /** Zero-allocation CSR lookup of bigram weight (0 if absent, 1..255 if present). */
     fun bigramWeight(prevWordId: Int, nextWordId: Int): Int {
@@ -159,66 +314,9 @@ class StaticDictionary(
     }
 
     fun prefixMatches(prefix: String, maxCandidates: Int = 24): IntArray {
-        val norm = foldText(prefix.lowercase())
-        if (norm.isEmpty()) return IntArray(0)
-
-        if (norm.length <= 2) {
-            val cached = shortPrefixTopIds[norm] ?: return IntArray(0)
-            return if (cached.size <= maxCandidates) cached else cached.copyOf(maxCandidates)
-        }
-
-        // Binary-search full [lo, hi) range of foldedWords starting with norm
-        var lo = 0
-        var hi = sortedIdsByFolded.size
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (foldedWords[sortedIdsByFolded[mid]] < norm) lo = mid + 1 else hi = mid
-        }
-
-        val upperBound = norm + '\uFFFF'
-        var endLo = lo
-        var endHi = sortedIdsByFolded.size
-        while (endLo < endHi) {
-            val mid = (endLo + endHi) ushr 1
-            if (foldedWords[sortedIdsByFolded[mid]] <= upperBound) endLo = mid + 1 else endHi = mid
-        }
-
-        val best = IntArray(maxCandidates) { Int.MAX_VALUE }
-        var filled = 0
-        var maxInBest = Int.MAX_VALUE
-        var maxIdx = 0
-
-        for (i in lo until endLo) {
-            val id = sortedIdsByFolded[i]
-            if (!foldedWords[id].startsWith(norm)) continue
-            if (filled < maxCandidates) {
-                best[filled++] = id
-                if (filled == maxCandidates) {
-                    maxIdx = 0
-                    maxInBest = best[0]
-                    for (k in 1 until maxCandidates) {
-                        if (best[k] > maxInBest) {
-                            maxInBest = best[k]
-                            maxIdx = k
-                        }
-                    }
-                }
-            } else if (id < maxInBest) {
-                best[maxIdx] = id
-                maxIdx = 0
-                maxInBest = best[0]
-                for (k in 1 until maxCandidates) {
-                    if (best[k] > maxInBest) {
-                        maxInBest = best[k]
-                        maxIdx = k
-                    }
-                }
-            }
-        }
-
-        val result = best.copyOf(filled)
-        result.sort()
-        return result
+        val lower = prefix.lowercase()
+        if (lower.isEmpty()) return IntArray(0)
+        return trie.topPrefixMatches(lower, maxCandidates)
     }
 
     companion object {

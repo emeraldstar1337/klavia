@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Direct-Boot-safe gateway around Credential-Encrypted storage (Room) for clipboard & recent emojis.
+ * Direct-Boot-safe gateway around Credential-Encrypted storage (Room) for clipboard,
+ * recent emojis, and offline personal dictionary learning.
  * Guarantees [storeFactory] is NEVER invoked before UserManager.isUserUnlocked,
  * and enforces [InputPolicy] read & write isolation for Incognito and Password fields.
  */
@@ -78,5 +79,29 @@ class DirectBootStorageGateway(
     suspend fun getRecentEmojis(policy: InputPolicy, limit: Int = 32): List<String> {
         if (!policy.allowPersonalRead) return emptyList()
         return storeOrNull()?.getRecentEmojis(limit) ?: emptyList()
+    }
+
+    suspend fun loadPersonalDictionary(): PersonalDictionarySnapshot {
+        val store = storeOrNull() ?: return PersonalDictionarySnapshot()
+        return store.loadPersonalDictionary()
+    }
+
+    suspend fun persistUserWord(entry: StoredUserWord, policy: InputPolicy) {
+        if (!policy.allowLearning) return
+        storeOrNull()?.upsertUserWord(entry)
+    }
+
+    suspend fun persistUserBigram(entry: StoredUserBigram, policy: InputPolicy) {
+        if (!policy.allowLearning) return
+        storeOrNull()?.upsertUserBigram(entry)
+    }
+
+    suspend fun persistRejectedCorrection(entry: StoredRejectedCorrection, policy: InputPolicy) {
+        if (!policy.allowLearning) return
+        storeOrNull()?.upsertRejectedCorrection(entry)
+    }
+
+    suspend fun clearPersonalDictionary() {
+        storeOrNull()?.clearPersonalDictionary()
     }
 }

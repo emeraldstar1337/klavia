@@ -13,6 +13,15 @@ interface UserDictionarySource {
     fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int = 8): List<UserWordEntry>
     fun lookupExact(word: String, language: KeyboardLanguage): UserWordEntry?
     fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int = 5): List<String>
+
+    /**
+     * Returns true when the user previously reverted or rejected auto-correcting [typedWord] into [candidateWord].
+     */
+    fun isAutoCorrectRejected(
+        typedWord: String,
+        candidateWord: String,
+        language: KeyboardLanguage,
+    ): Boolean = false
 }
 
 object EmptyUserDictionarySource : UserDictionarySource {
@@ -58,6 +67,7 @@ interface SuggestionEngine {
 data class GlidePoint(
     val x: Float,
     val y: Float,
+    val tMs: Long = 0L,
 )
 
 interface GlideDecoder {

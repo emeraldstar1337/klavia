@@ -686,4 +686,74 @@ class KlaviaInputControllerTest {
         assertEquals("", bridge.fullText)
         assertEquals(ShiftState.ONCE, controller.uiState.value.shiftState)
     }
+
+    @Test
+    fun controllerRecordsLearningAndRejectionsAndEnforcesIncognitoIsolation() {
+        val bridge = FakeInputBridge()
+        val observedHistoryFlags = mutableListOf<Boolean>()
+        val learnedWords = mutableListOf<Pair<String, Boolean>>()
+        val rejectedPairs = mutableListOf<Pair<String, String>>()
+
+        val spyEngine = object : SuggestionEngine {
+            override fun suggest(
+                composing: String,
+                previousWord: String?,
+                language: KeyboardLanguage,
+                allowUserHistory: Boolean,
+                hideOffensive: Boolean,
+                maxResults: Int,
+                touchPoints: List<TypedTouchPoint?>,
+            ): SuggestionResult {
+                observedHistoryFlags += allowUserHistory
+                return if (composing == "привнт") {
+                    SuggestionResult(
+                        candidates = listOf(
+                            SuggestionCandidate("привет", 10.0, isAutoCorrectTarget = true),
+                            SuggestionCandidate("привнт", 9.0, isVerbatim = true),
+                        ),
+                        shouldAutoCorrect = true,
+                    )
+                } else {
+                    SuggestionResult(
+                        candidates = if (composing.isNotEmpty()) listOf(SuggestionCandidate(composing, 5.0, isVerbatim = true)) else emptyList(),
+                        shouldAutoCorrect = false,
+                    )
+                }
+            }
+        }
+
+        val controller = KlaviaInputController(
+            suggestionEngine = spyEngine,
+            glideDecoder = StubGlideDecoder(),
+            onSwitchSystemIme = {},
+            onLearnWord = { word, _, _, trusted, policy ->
+                if (policy.allowLearning) learnedWords += (word to trusted)
+            },
+            onRejectAutoCorrect = { typed, rejected, _, policy ->
+                if (policy.allowLearning) rejectedPairs += (typed to rejected)
+            },
+        )
+        controller.attachBridge(bridge)
+        controller.updateSettings(KlaviaSettings(activeLanguage = KeyboardLanguage.RU, autoCapitalize = false))
+        controller.onStartInput(InputTypeFlags.TYPE_CLASS_TEXT, ImeOptionFlags.IME_ACTION_SEND)
+
+        // Normal field passes allowUserHistory = true, commits autocorrect, and 1-tap Backspace logs rejection
+        "привнт".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertTrue(observedHistoryFlags.all { it })
+        controller.onKeyTap(KeyAction.Space)
+        assertEquals("привет ", bridge.fullText)
+        controller.onKeyTap(KeyAction.Backspace)
+        assertEquals("привнт", bridge.fullText)
+        assertEquals(listOf("привнт" to "привет"), rejectedPairs)
+
+        // Tapping verbatim chip records trusted word
+        controller.onSuggestionTap(SuggestionCandidate("привнт", 9.0, isVerbatim = true))
+        assertTrue(learnedWords.any { it.first == "привнт" && it.second })
+
+        // Incognito field strictly passes allowUserHistory = false
+        observedHistoryFlags.clear()
+        controller.onToggleIncognito()
+        "тест".forEach { controller.onKeyTap(KeyAction.Character(it.toString())) }
+        assertTrue("Incognito must always pass allowUserHistory=false", observedHistoryFlags.isNotEmpty() && observedHistoryFlags.none { it })
+    }
 }

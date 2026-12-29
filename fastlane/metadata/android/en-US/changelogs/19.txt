@@ -1,0 +1,2 @@
+- Major T9 overhaul: 226k Russian & 160k English dictionaries, flat-array WordTrie Spatial Beam Search (handles 2 adjacent slips), strict valid-word / Russian inflection / asymmetric е↔ё shields, and privacy-safe on-device personal dictionary & rejection memory.
+- Major Glide/Swipe overhaul: Key-to-Path Monotonic Viterbi decoder in true physical 2D coordinates across 120k skeletons, soft corner/speed intent detection, lift-off hook trimming, 120Hz/240Hz historical touch capture, and AOSP tap-vs-glide gating with short-swipe tap rescue.

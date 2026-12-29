@@ -120,4 +120,39 @@ class DirectBootStorageGatewayTest {
         assertTrue("Unpinned clipboard items must not surface in Incognito", visibleIncog.isEmpty())
         assertTrue("Recent emojis must not record in Incognito", gateway.getRecentEmojis(normalPolicy).isEmpty())
     }
+
+    @Test
+    fun personalUserDictionaryQuarantinesOneOffWordsPromotesRevertsAndIsolatesIncognito() = runTest {
+        val store = InMemoryPersonalStore()
+        val gateway = DirectBootStorageGateway(
+            isUserUnlockedProvider = { true },
+            storeFactory = { store },
+        )
+        val userDict = PersonalUserDictionary(gateway, backgroundScope)
+
+        // Normal first commit enters quarantine (count=1, untrusted -> not returned as known word yet)
+        userDict.recordCommittedWord("клавишник", previousWord = "привет", dev.klavia.core.model.KeyboardLanguage.RU, trustedImmediately = false, normalPolicy)
+        assertEquals(null, userDict.lookupExact("клавишник", dev.klavia.core.model.KeyboardLanguage.RU))
+
+        // Second intentional commit promotes to trusted!
+        userDict.recordCommittedWord("клавишник", previousWord = "привет", dev.klavia.core.model.KeyboardLanguage.RU, trustedImmediately = false, normalPolicy)
+        assertEquals("клавишник", userDict.lookupExact("клавишник", dev.klavia.core.model.KeyboardLanguage.RU)?.word)
+        assertTrue("Expected user bigram 'привет -> клавишник'", "клавишник" in userDict.nextWords("привет", dev.klavia.core.model.KeyboardLanguage.RU))
+
+        // Backspace autocorrect revert immediately trusts typed word AND remembers rejected correction
+        userDict.recordAutoCorrectRejection("мегафича", "мегафона", dev.klavia.core.model.KeyboardLanguage.RU, normalPolicy)
+        assertEquals("мегафича", userDict.lookupExact("мегафича", dev.klavia.core.model.KeyboardLanguage.RU)?.word)
+        assertTrue(userDict.isAutoCorrectRejected("мегафича", "мегафона", dev.klavia.core.model.KeyboardLanguage.RU))
+
+        // Incognito NEVER records words or rejections
+        userDict.recordCommittedWord("секретик", previousWord = null, dev.klavia.core.model.KeyboardLanguage.RU, trustedImmediately = true, incognitoPolicy)
+        userDict.recordAutoCorrectRejection("инкогслово", "инкогцель", dev.klavia.core.model.KeyboardLanguage.RU, incognitoPolicy)
+        assertEquals(null, userDict.lookupExact("секретик", dev.klavia.core.model.KeyboardLanguage.RU))
+        assertFalse(userDict.isAutoCorrectRejected("инкогслово", "инкогцель", dev.klavia.core.model.KeyboardLanguage.RU))
+
+        // Clear wipes RAM mirror immediately
+        userDict.clearAll()
+        assertEquals(null, userDict.lookupExact("клавишник", dev.klavia.core.model.KeyboardLanguage.RU))
+        assertFalse(userDict.isAutoCorrectRejected("мегафича", "мегафона", dev.klavia.core.model.KeyboardLanguage.RU))
+    }
 }

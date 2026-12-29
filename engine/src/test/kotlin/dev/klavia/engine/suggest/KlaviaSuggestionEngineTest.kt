@@ -71,6 +71,7 @@ class KlaviaSuggestionEngineTest {
     private class FakeUserDict(
         private val words: List<UserWordEntry> = emptyList(),
         private val bigrams: Map<String, List<String>> = emptyMap(),
+        private val rejections: Set<Pair<String, String>> = emptySet(),
     ) : UserDictionarySource {
         override fun lookupPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<UserWordEntry> =
             words.filter { it.language == language && it.word.lowercase().startsWith(prefix.lowercase()) }.take(limit)
@@ -80,6 +81,9 @@ class KlaviaSuggestionEngineTest {
 
         override fun nextWords(previousWord: String, language: KeyboardLanguage, limit: Int): List<String> =
             bigrams[previousWord.lowercase()].orEmpty().take(limit)
+
+        override fun isAutoCorrectRejected(typedWord: String, candidateWord: String, language: KeyboardLanguage): Boolean =
+            (typedWord.lowercase() to candidateWord.lowercase()) in rejections
     }
 
     private fun buildEngine(userDict: UserDictionarySource = FakeUserDict()): KlaviaSuggestionEngine {
@@ -402,5 +406,83 @@ class KlaviaSuggestionEngineTest {
         assertEquals("Expected 'I' for standalone English 'i', got ${standaloneI.candidates}", "I", standaloneI.candidates.first().word)
         assertTrue("Standalone English 'i' should auto-capitalize to 'I'", standaloneI.shouldAutoCorrect)
         assertTrue("Verbatim 'i' remains tappable", standaloneI.candidates.any { it.word == "i" })
+    }
+
+    @Test
+    fun neverOvercorrectsValidRussianWordsInflectionsMinimalPairsOrExplicitYo() {
+        val engine = buildEngine()
+
+        // Valid everyday Russian words & inflections that must NEVER be hijacked into another valid word
+        val validRussianWords = listOf(
+            "рисуешь", "жестами", "клаве", "клавы", "скинул", "залил", "буфере",
+            "копируешь", "вставляешь", "печатаешь", "крашит", "лагает",
+            "понимаю", "позвоню", "попробую", "думаешь", "удалил", "скачал",
+            "исправляет", "похожее", "правильное", "беды", "набором", "ресерч",
+            "все", "всё", "еще", "ещё", "берет", "берёт", "небо", "нёбо",
+            "узнаем", "узнаём", "пойдем", "пойдём", "причем", "причём",
+        )
+        for (word in validRussianWords) {
+            val res = engine.suggest(word, previousWord = null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+            assertFalse(
+                "Valid Russian word '$word' must NEVER auto-correct, got ${res.candidates}",
+                res.shouldAutoCorrect,
+            )
+            assertEquals(
+                "Valid Russian word '$word' must stay verbatim in slot #0, got ${res.candidates}",
+                word,
+                res.candidates.first().word,
+            )
+        }
+
+        // Ambiguous е/ё minimal pair: typing "все" keeps "все" verbatim AND offers "всё" in slot #2
+        val vse = engine.suggest("все", previousWord = "это", KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Ambiguous 'все' must NOT auto-replace to 'всё'", vse.shouldAutoCorrect)
+        assertEquals("все", vse.candidates.first().word)
+        assertTrue("Expected 'всё' offered as tappable option, got ${vse.candidates}", vse.candidates.any { it.word == "всё" })
+
+        // Explicit user-typed 'ё' on an OOV word must NEVER be downgraded back to 'е'
+        val explicitYoOov = engine.suggest("пройдёшься", previousWord = null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse(
+            "Explicit 'ё' word must never auto-downgrade to 'е', got ${explicitYoOov.candidates}",
+            explicitYoOov.shouldAutoCorrect && explicitYoOov.candidates.first().word.none { it == 'ё' },
+        )
+
+        // OOV valid-looking Russian inflections must NOT be overwritten into a different verb person/tense
+        val oovInflections = listOf("рефакторишь", "переустанавливаешь", "задеплоил", "отскриншотил")
+        for (word in oovInflections) {
+            val res = engine.suggest(word, previousWord = null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+            assertFalse(
+                "OOV Russian inflection '$word' must NOT be auto-replaced, got ${res.candidates}",
+                res.shouldAutoCorrect,
+            )
+        }
+
+        // Mid-sentence proper noun shield: capitalized unknown name after a previous word must stay intact
+        val properNoun = engine.suggest("Костян", previousWord = "привет", KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertFalse("Mid-sentence proper noun 'Костян' must NOT auto-correct, got ${properNoun.candidates}", properNoun.shouldAutoCorrect)
+    }
+
+    @Test
+    fun correctsTwoAdjacentSpatialSlipsAndRespectsPersistentRejectionMemory() {
+        val engine = buildEngine()
+
+        // 2 nearby horizontal proximity slips in one word: ы<->в and н<->е -> "привет"
+        val twoSlips = engine.suggest("приынт", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'привет' for 2-slip 'приынт', got ${twoSlips.candidates}", "привет", twoSlips.candidates.first().word)
+        assertTrue("2 adjacent horizontal proximity slips should auto-correct", twoSlips.shouldAutoCorrect)
+
+        // Missing middle letter: "привт" -> "привет"
+        val missingLetter = engine.suggest("привт", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertEquals("Expected 'привет' for 'привт', got ${missingLetter.candidates}", "привет", missingLetter.candidates.first().word)
+        assertTrue(missingLetter.shouldAutoCorrect)
+
+        // Persistent rejection memory blocks previously reverted correction ONLY when allowUserHistory=true
+        val rejectingUser = FakeUserDict(rejections = setOf("привнт" to "привет"))
+        val engineWithRej = buildEngine(rejectingUser)
+        val normalRej = engineWithRej.suggest("привнт", null, KeyboardLanguage.RU, allowUserHistory = true, hideOffensive = true)
+        assertFalse("Rejected correction must stay suppressed in normal mode", normalRej.shouldAutoCorrect)
+
+        val incogRej = engineWithRej.suggest("привнт", null, KeyboardLanguage.RU, allowUserHistory = false, hideOffensive = true)
+        assertTrue("Incognito must ignore personal rejection table", incogRej.shouldAutoCorrect)
     }
 }
